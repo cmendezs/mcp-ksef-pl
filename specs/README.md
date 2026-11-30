@@ -29,6 +29,7 @@ not part of the wheel.
 | File | Description | Version | Retrieved |
 |---|---|---|---|
 | `ksef-api-v2-openapi.json` | KSeF REST API v2 OpenAPI specification (production release v2.9.0) | v2.9.0 | 2026-11-16 |
+| `ksef-api-v2.10.1-test-openapi.json` | KSeF REST API v2 OpenAPI specification, TEST environment build (adds `rev2` token and auth operations and `/testdata/*`; no change to the endpoints this package uses) | v2.10.1 (TEST) | 2026-11-30 |
 | `ksef-api-changelog.md` | CIRFMF API changelog (Polish), through v2.10.0 (TEST) | v2.10.0 | 2026-11-16 |
 | `ksef-v2-fa3-migration-announcement-20250630.pdf` | Official MF announcement for FA(3) mandate and KSeF v2 rollout | — | 2026-05-18 |
 
