@@ -41,6 +41,12 @@ mcp-publisher publish
 
 ## Changelog
 
+### [0.11.0] - 2026-12-07
+
+- Nine KSeF administration tools: token limits, internal identifiers and KSeF certificates (KSeF API 2.11.0).
+- KSeF error codes and descriptions are surfaced in error messages.
+- Reference specifications refreshed through KSeF API v2.11.0; `mcp-einvoicing-core>=1.38.0`.
+
 ### [0.10.2] - 2026-11-17
 
 - Interactive session open now sends `encryption.publicKeyId`, the identifier of the Ministry of Finance certificate used to wrap the session key (KSeF API v2.5.0 selector, 44 characters). The value is omitted when KSeF returns none or a malformed one.

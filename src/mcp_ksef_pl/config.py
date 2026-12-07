@@ -10,7 +10,7 @@ class KSeFEnvironment(StrEnum):
 
 
 # KSeF API v2 base URLs (api.ksef.mf.gov.pl/v2).
-# Reconciled against the CIRFMF api-changelog.md through production v2.9.0 (2026-10-15);
+# Reconciled against the CIRFMF api-changelog.md through v2.11.0 (production 2026-12-10);
 # no release in that range changed these base URLs.
 # The v1 domain (ksef.mf.gov.pl/api) and the demo environment are not part of v2.
 _BASE_URL_ENDPOINT = EndpointSet(

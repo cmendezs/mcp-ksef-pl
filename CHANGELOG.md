@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [0.11.0] - 2026-12-07
+
+### Added
+- KSeF administration tools (reviewed against the KSeF API 2.11.0 TEST build):
+  - `get_ksef_token_limits` (`GET /tokens/limits`).
+  - `create_ksef_internal_id`, `rename_ksef_internal_id`, `search_ksef_internal_ids` (`/internal-ids`).
+  - `get_ksef_certificate_enrollment_data`, `request_ksef_certificate`, `get_ksef_certificate_enrollment_status`, `retrieve_ksef_certificates`, `search_ksef_certificates` (`/certificates/*`).
+- Tools that change data at KSeF ask for confirmation and respect `KSEF_READ_ONLY`.
+- `request_ksef_certificate` checks the context restriction carried in the CSR `OU` attribute (`nip-`, `internalid-`, `peppolid-`) before it asks for confirmation. KSeF enables the restriction on production from 2027-01-01.
+
+### Changed
+- KSeF error messages include the codes and descriptions from `exception.exceptionDetailList` (for example 25012 to 25016).
+- Reference specifications refreshed: production OpenAPI (v2.10.1 build of 2026-12-02), TEST OpenAPI v2.11.0 and API changelog through v2.11.0. The endpoints used for invoice submission, status and search are unchanged since v2.9.0, and the FA(2) and FA(3) schemas are unchanged.
+- Lower-bound pin on `mcp-einvoicing-core` raised to `>=1.38.0` (per-request headers).
+
+---
+
+## [0.10.2] - 2026-11-17
+
 ### Fixed
 - Interactive session open (`POST /sessions/online`) now sends `encryption.publicKeyId`, the identifier of the Ministry of Finance certificate used to wrap the session key (KSeF API v2.5.0 selector; 44 characters per the OpenAPI). Without it, a Ministry key rotation could make KSeF pick a different key than the one used for encryption. The value is read from the certificate selected for `SymmetricKeyEncryption` and omitted when KSeF does not return one or returns a malformed one.
 

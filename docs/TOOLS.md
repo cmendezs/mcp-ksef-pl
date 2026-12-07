@@ -2,7 +2,68 @@
 
 This file is generated from the MCP server's tool registry by `scripts/gen_tool_reference.py`. Do not edit it by hand; run the script instead.
 
-**Tools:** 24
+**Tools:** 65
+
+## `build_mls_message`
+
+Build a document-level MLS response and return it base64-encoded.
+
+For per-line responses, build the document directly with
+`mcp_einvoicing_core.peppol.mls.build_mls`.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `mls_id` | string | yes |  | The ``cbc:ID`` of this MLS document. |
+| `issue_date` | string | yes |  | ISO date string, e.g. "2026-08-23". |
+| `sender_scheme_id` | string | yes |  | ICD scheme of the sending Access Point's endpoint. |
+| `sender_value` | string | yes |  | Sending Access Point's endpoint value. |
+| `receiver_scheme_id` | string | yes |  | ICD scheme of the receiving endpoint (normally the original message's SBDH ``MLS_TO`` scheme). |
+| `receiver_value` | string | yes |  | Receiving endpoint value. |
+| `document_reference_id` | string | yes |  | The SBDH ``InstanceIdentifier`` of the source message this MLS reports on. |
+| `response_code` | string | yes |  | "AB" (Acknowledged), "AP" (Accepted), or "RE" (Rejected). |
+| `issue_time` | string | no | `''` | Optional ISO time string, e.g. "12:00:00Z". |
+| `description` | string | no | `''` | Optional human-readable response text. |
+| `status_reason_code` | string | no | `''` | Optional: "SV", "BV", "BW", or "FD" (required by the Schematron when response_code is "RE"). |
+
+## `check_allowance_reason_code`
+
+Check whether *code* is a recognized allowance reason code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_charge_reason_code`
+
+Check whether *code* is a recognized charge reason code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_country_code`
+
+Check whether *code* is a recognized ISO 3166-1 alpha-2 country code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_currency_code`
+
+Check whether *code* is a recognized ISO 4217 currency code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_document_name_code`
+
+Check whether *code* is a recognized UNCL1001 document name code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
 
 ## `check_document_type_id_in_codelist`
 
@@ -17,6 +78,38 @@ or removed) document type is still reported as found.
 | `scheme` | string | yes |  |  |
 | `value` | string | yes |  |  |
 
+## `check_eas_code`
+
+Check whether *code* is a recognized Electronic Address Scheme code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_icd_code`
+
+Check whether *code* is a recognized ISO 6523 ICD code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_item_type_code`
+
+Check whether *code* is a recognized item type identification code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_mime_code`
+
+Check whether *code* is a recognized MIME type for embedded attachments.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
 ## `check_participant_id_scheme_in_codelist`
 
 Check whether a 4-digit ISO 6523 ICD code (e.g. "0208") is a recognized Peppol scheme.
@@ -26,6 +119,14 @@ Requires EINVOICING_PEPPOL_CODELIST_DIR (see `list_participant_id_schemes`).
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `icd` | string | yes |  |  |
+
+## `check_payment_means_code`
+
+Check whether *code* is a recognized UNCL4461 payment means code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
 
 ## `check_process_id_in_codelist`
 
@@ -37,6 +138,45 @@ Requires EINVOICING_PEPPOL_CODELIST_DIR (see `list_participant_id_schemes`).
 |---|---|---|---|---|
 | `scheme` | string | yes |  |  |
 | `value` | string | yes |  |  |
+
+## `check_reference_qualifier_code`
+
+Check whether *code* is a recognized UNCL1153 reference qualifier code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_vat_category_code`
+
+Check whether *code* is a recognized UNCL5305 VAT category code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `check_vatex_code`
+
+Check whether *code* is a recognized VATEX VAT exemption reason code.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | string | yes |  |  |
+
+## `create_ksef_internal_id`
+
+Create an internal unit identifier (InternalId) in the NIP context.
+
+CHANGES DATA AT THE TAX AUTHORITY. HUMAN-IN-THE-LOOP: call without
+confirmation_token first, show the summary to the user, then call again with it.
+Requires the Owner or SubunitManage permission.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `internal_id` | string | yes |  |  |
+| `name` | string | yes |  |  |
+| `session_token` | string | no | `''` |  |
+| `confirmation_token` | string | no | `''` |  |
 
 ## `generate_fa2_invoice`
 
@@ -85,6 +225,37 @@ For domestic Polish invoicing, use generate_fa3_invoice instead.
 |---|---|---|---|---|
 | `invoice` | object | yes |  | EN 16931 invoice extended for KSeF FA(2)/FA(3) submission.  National extensions:   numer_ksef  — KSeF reference number, assigned by the platform post-clearance.                 Not present on the outbound document; populated from the                 clearance response and stored here for tracking.  The _allowed_profiles class variable is left as None because KSeF does not use EN 16931 GuidelineID URNs. The profile field should be set to the KSeF schema identifier or left to the generating tool's convention. |
 
+## `get_en16931_codelist_version`
+
+Report the CEF EN 16931 code-list release version(s) currently configured locally.
+
+_No parameters._
+
+## `get_ksef_certificate_enrollment_data`
+
+Get the identification data that a KSeF certificate request (CSR) must contain.
+
+Use the returned DN attributes unchanged. The AccessToken must come from a signature
+(XAdES) authentication; a KSeF system token is refused.
+context_identifier_type is "Nip", "InternalId" or "PeppolId".
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `context_identifier_type` | string | null | no | `None` |  |
+| `context_identifier_value` | string | no | `''` |  |
+| `session_token` | string | no | `''` |  |
+
+## `get_ksef_certificate_enrollment_status`
+
+Get the status of a KSeF certificate request.
+
+When issued, the result carries 'certificateSerialNumber'.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `reference_number` | string | yes |  |  |
+| `session_token` | string | no | `''` |  |
+
 ## `get_ksef_invoice_status`
 
 Retrieve the processing status of a submitted KSeF invoice (API v2).
@@ -93,9 +264,51 @@ Retrieve the processing status of a submitted KSeF invoice (API v2).
 |---|---|---|---|---|
 | `reference_number` | string | yes |  | ("{sessionRef}:{invoiceRef}").  Pass just the sessionRef               to retrieve the overall session status instead. |
 
+## `get_ksef_token_limits`
+
+Get the KSeF token limit of the current context and how many tokens can still be created.
+
+Requires the CredentialsManage or CredentialsRead permission.
+
+Returns {'limit': int, 'remaining': int}.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `session_token` | string | no | `''` |  |
+
 ## `get_peppol_codelist_version`
 
 Report the OpenPeppol eDEC code list release version(s) currently configured locally.
+
+_No parameters._
+
+## `list_allowance_reason_codes`
+
+List allowance reason codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_charge_reason_codes`
+
+List charge reason codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_country_codes`
+
+List ISO 3166-1 alpha-2 country codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_currency_codes`
+
+List ISO 4217 currency codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_document_name_codes`
+
+List UNCL1001 document name codes from the CEF EN 16931 code list.
 
 _No parameters._
 
@@ -108,6 +321,30 @@ Requires EINVOICING_PEPPOL_CODELIST_DIR (see `list_participant_id_schemes`).
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `active_only` | boolean | no | `True` | When True (default), omit deprecated/removed entries. |
+
+## `list_eas_codes`
+
+List Electronic Address Scheme (EAS) codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_icd_codes`
+
+List ISO 6523 ICD codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_item_type_codes`
+
+List item type identification codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_mime_codes`
+
+List recognized MIME types for embedded attachments.
+
+_No parameters._
 
 ## `list_participant_id_schemes`
 
@@ -122,6 +359,12 @@ bundled with this package, no confirmed redistribution rights, see
 |---|---|---|---|---|
 | `active_only` | boolean | no | `True` | When True (default), omit deprecated/removed entries. |
 
+## `list_payment_means_codes`
+
+List UNCL4461 payment means codes from the CEF EN 16931 code list.
+
+_No parameters._
+
 ## `list_process_ids`
 
 List Peppol process identifiers from the OpenPeppol eDEC code list.
@@ -131,6 +374,12 @@ Requires EINVOICING_PEPPOL_CODELIST_DIR (see `list_participant_id_schemes`).
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `active_only` | boolean | no | `True` | When True (default), omit deprecated/removed entries. |
+
+## `list_reference_qualifier_codes`
+
+List UNCL1153 reference qualifier codes from the CEF EN 16931 code list.
+
+_No parameters._
 
 ## `list_spis_use_case_ids`
 
@@ -142,6 +391,18 @@ Requires EINVOICING_PEPPOL_CODELIST_DIR (see `list_participant_id_schemes`).
 |---|---|---|---|---|
 | `active_only` | boolean | no | `True` | When True (default), omit deprecated/removed entries. |
 
+## `list_vat_category_codes`
+
+List UNCL5305 VAT category codes from the CEF EN 16931 code list.
+
+_No parameters._
+
+## `list_vatex_codes`
+
+List VATEX (VAT exemption reason) codes from the CEF EN 16931 code list.
+
+_No parameters._
+
 ## `parse_fa2_invoice`
 
 Parse a KSeF FA(2) XML invoice into a structured dictionary.
@@ -151,6 +412,24 @@ Returns a nested dict with 'header', 'seller', 'buyer', 'invoice', and 'lines' k
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `xml_content` | string | yes |  |  |
+
+## `peppol_directory_search`
+
+Search the Peppol Directory for registered participants.
+
+Public, unauthenticated search (no relation to SMP lookup). At least
+one of q/participant/name/country/doctype must be supplied.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `q` | string | null | no | `None` | General purpose query term, matched across all fields. |
+| `participant` | string | null | no | `None` | Exact match on a scheme-qualified participant ID (e.g. "iso6523-actorid-upis::0208:0123456789"). |
+| `name` | string | null | no | `None` | Partial match on business entity name (min. 3 characters). |
+| `country` | string | null | no | `None` | Exact match on ISO 3166-2 country code. |
+| `doctype` | string | null | no | `None` | Exact match on a full document type identifier URN. |
+| `result_page_index` | integer | no | `0` | 0-based result page index. |
+| `result_page_count` | integer | no | `20` | Results per page. |
+| `environment` | string | no | `'production'` | "production" or "test". |
 
 ## `peppol_get_service_endpoint`
 
@@ -198,6 +477,43 @@ envelope, and transmits it using the supplied signing credentials.
 | `document_type_id` | string | no | `'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0::2.1'` | Peppol document type identifier URN (default: BIS Billing 3.0 invoice). |
 | `environment` | string | no | `'test'` | "production" or "test". |
 
+## `rename_ksef_internal_id`
+
+Rename the unit behind an internal identifier (InternalId).
+
+CHANGES DATA AT THE TAX AUTHORITY. HUMAN-IN-THE-LOOP: call without
+confirmation_token first, show the summary to the user, then call again with it.
+Requires the Owner or SubunitManage permission.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `internal_id` | string | yes |  |  |
+| `name` | string | yes |  |  |
+| `session_token` | string | no | `''` |  |
+| `confirmation_token` | string | no | `''` |  |
+
+## `request_ksef_certificate`
+
+Submit a KSeF certificate request. The caller builds and signs the CSR.
+
+CHANGES DATA AT THE TAX AUTHORITY. HUMAN-IN-THE-LOOP: call without
+confirmation_token first, show the summary to the user, then call again with it.
+Never pass a private key to this tool.
+
+To restrict the certificate to one context, add a single organizationalUnitName (OU)
+attribute to the CSR: "nip-<NIP>", "internalid-<internal id>" or "peppolid-<id>".
+Without OU the certificate is unrestricted. The restriction is available on
+production from 2027-01-01.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `certificate_name` | string | yes |  |  |
+| `certificate_type` | string | yes |  |  |
+| `csr` | string | yes |  |  |
+| `valid_from` | string | null | no | `None` |  |
+| `session_token` | string | no | `''` |  |
+| `confirmation_token` | string | no | `''` |  |
+
 ## `resolve_peppol_dns`
 
 Resolve the SMP hostname for a Peppol participant via DNS only.
@@ -210,6 +526,50 @@ registered in the SML independently of SMP reachability.
 |---|---|---|---|---|
 | `identifier` | string | yes |  | Peppol participant ID or adaptable national identifier. |
 | `environment` | string | no | `'production'` | "production" or "test". |
+
+## `retrieve_ksef_certificates`
+
+Download issued KSeF certificates (1 to 10 serial numbers, Base64 DER).
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `certificate_serial_numbers` | array[string] | yes |  |  |
+| `session_token` | string | no | `''` |  |
+
+## `search_ksef_certificates`
+
+List KSeF certificates of the authenticated subject, optionally filtered.
+
+A restricted certificate is returned with a 'contextIdentifier'. page_size is 10 to 50.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `certificate_serial_number` | string | null | no | `None` |  |
+| `name` | string | null | no | `None` |  |
+| `certificate_type` | string | null | no | `None` |  |
+| `status` | string | null | no | `None` |  |
+| `expires_after` | string | null | no | `None` |  |
+| `context_identifier_type` | string | null | no | `None` |  |
+| `context_identifier_value` | string | null | no | `None` |  |
+| `page_size` | integer | no | `10` |  |
+| `page_offset` | integer | no | `0` |  |
+| `session_token` | string | no | `''` |  |
+
+## `search_ksef_internal_ids`
+
+List internal unit identifiers of the NIP context, optionally filtered.
+
+page_size is 10 to 100. When the result has a non-empty 'continuationToken', pass it
+as continuation_token to read the next page. Requires the Owner or SubunitManage
+permission.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `internal_id` | string | null | no | `None` |  |
+| `name` | string | null | no | `None` |  |
+| `page_size` | integer | no | `10` |  |
+| `continuation_token` | string | no | `''` |  |
+| `session_token` | string | no | `''` |  |
 
 ## `search_ksef_invoices`
 
@@ -239,6 +599,17 @@ again with confirmation_token set to execute the actual submission.
 | `session_token_expires_at` | string | no | `''` | A warning is logged if fewer than 60 seconds remain;                       submission is blocked if the token is already expired. |
 | `confirmation_token` | string | no | `''` |  |
 
+## `validate_eusr_report`
+
+Validate a Peppol End User Statistics Report (EUSR) document.
+
+Runs XSD structural validation, then Schematron business rules
+(requires the ``[xslt2]`` optional extra).
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `report_xml_base64` | string | yes |  | Base64-encoded EUSR XML document. |
+
 ## `validate_fa2_invoice`
 
 Validate a KSeF FA(2) XML invoice.
@@ -265,6 +636,18 @@ Returns a DocumentValidationResult with errors and warnings.
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `xml_content` | string | yes |  |  |
+
+## `validate_mls_message`
+
+Validate a Peppol Message Level Status (MLS) document.
+
+Runs the bundled MLS Schematron rules (requires the ``[xslt2]``
+optional extra). No bespoke MLS XSD exists — full UBL 2.1 XSD
+validation is out of scope.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `mls_xml_base64` | string | yes |  | Base64-encoded MLS (UBL ApplicationResponse-2) XML. |
 
 ## `validate_peppol_invoice`
 
@@ -308,3 +691,14 @@ Returns {'valid': bool, 'regon': str, 'length': int}.
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `regon` | string | yes |  |  |
+
+## `validate_tsr_report`
+
+Validate a Peppol Transaction Statistics Report (TSR) document.
+
+Runs XSD structural validation, then Schematron business rules
+(requires the ``[xslt2]`` optional extra).
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `report_xml_base64` | string | yes |  | Base64-encoded TSR XML document. |

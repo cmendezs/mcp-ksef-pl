@@ -517,8 +517,9 @@ def _select_encryption_cert(certs: list[dict[str, Any]]) -> dict[str, Any]:
 def _raise_ksef_error(status_code: int, body: bytes | str) -> None:
     """Parse a KSeF API error body and raise a typed PlatformError (PL-3.2).
 
-    KSeF v2 returns structured JSON for 400/401/404/409 responses:
-      { "exceptionCode": "AUTH_001", "message": "..." }
+    KSeF v2 returns structured JSON for 400/401/404/409 responses, either
+      { "exception": { "exceptionDetailList": [ {"exceptionCode", "exceptionDescription"} ] } }
+    or the shorter { "exceptionCode": "AUTH_001", "message": "..." }.
 
     If the body is not JSON or lacks the expected fields, falls back to the
     raw text to avoid hiding the original error.
@@ -534,6 +535,12 @@ def _raise_ksef_error(status_code: int, body: bytes | str) -> None:
         exception_code: str = data.get("exceptionCode", "")
         message: str = data.get("message", text)
         detail = f"[{exception_code}] {message}" if exception_code else message
+        listed = (data.get("exception") or {}).get("exceptionDetailList") or []
+        if listed:
+            detail = "; ".join(
+                f"[{item.get('exceptionCode')}] {item.get('exceptionDescription') or ''}".strip()
+                for item in listed
+            )
     except (json.JSONDecodeError, AttributeError):
         detail = text or f"HTTP {status_code}"
 

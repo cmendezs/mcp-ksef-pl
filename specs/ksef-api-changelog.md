@@ -1,5 +1,61 @@
 ## Zmiany w API 2.0
 
+### Wersja 2.11.0
+
+| Środowisko | Data wdrożenia | Dostępność ograniczenia użycia certyfikatów KSeF do jednego kontekstu |
+| ---------- | -------------: | -----------------------------------: |
+| **TEST** | 02.12.2026 | 02.12.2026 |
+| **DEMO** | 08.12.2026 | 30.12.2026 |
+| **PROD** | 10.12.2026 | 01.01.2027 |
+
+Ze względu na obowiązujące rozporządzenie możliwość ograniczenia użycia certyfikatu KSeF do jednego kontekstu zostanie udostępniona na środowiskach DEMO i PROD od **1 stycznia 2027 r.**, w terminie późniejszym niż pozostałe funkcjonalności wersji 2.11.0.
+
+- **Certyfikaty KSeF**
+  - **Złożenie wniosku o wydanie certyfikatu (POST `/certificates/enrollments`)**   
+    Dodano możliwość ograniczenia użycia certyfikatu do jednego kontekstu (`Nip`, `InternalId` lub `PeppolId`). Dodano kody błędów:
+      - `25013` – Brak możliwości złożenia wniosku certyfikacyjnego dla nieuprawnionego kontekstu.
+      - `25014` – Brak możliwości wnioskowania o wskazany typ certyfikatu.
+      - `25015` – Brak możliwości złożenia wniosku certyfikacyjnego dla podanego typu kontekstu.
+      - `25016` – Nieprawidłowy format identyfikatora kontekstu w CSR.
+  - **Pobranie listy metadanych certyfikatów (POST `/certificates/query`)**  
+    Dodano filtrowanie według kontekstu oraz informację o ograniczeniu użycia certyfikatu w metadanych odpowiedzi.
+  - **Pobranie danych do wniosku certyfikacyjnego (GET `/certificates/enrollments/data`)**   
+    Dodano kod błędu `25012` ("Brak możliwości pobrania danych do CSR dla nieuprawnionego kontekstu").
+
+- **Identyfikatory wewnętrzne**  
+  Dodano operacje zarządzania identyfikatorami wewnętrznymi w kontekście NIP:
+    - tworzenie identyfikatora (POST `/internal-ids`),
+    - aktualizacja nazwy jednostki (POST `/internal-ids/{internalId}`),
+    - pobranie listy identyfikatorów z możliwością filtrowania według identyfikatora i nazwy jednostki (POST `/internal-ids/query`).
+
+- **Uwierzytelnianie**  
+  Umożliwiono bezpośrednie uwierzytelnianie pieczęcią do własnego `InternalId`, bez konieczności wcześniejszego nadania podmiotowi uprawnień administratora. NIP z pieczęci musi być zgodny z NIP-em, do którego należy `InternalId`.
+
+- **Tokeny KSeF**  
+  Dodano operację pobrania danych o limicie tokenów (GET `/tokens/limits`), zwracającą limit w bieżącym kontekście oraz liczbę tokenów, które można jeszcze wygenerować.
+
+- **OpenAPI**   
+  Aktualizacja przykładów.
+
+### Wersja 2.10.1
+
+| Środowisko | Data wdrożenia | Dostępność endpointów tokenów `rev2` |
+| ---------- | -------------: | -----------------------------------: |
+| **TEST** | 25.11.2026 | 25.11.2026 |
+| **DEMO** | 26.11.2026 | 30.12.2026 |
+| **PROD** | 01.12.2026 | 01.01.2027 |
+
+Ze względu na obowiązujące rozporządzenie nowe endpointy tokenów `rev2` zostaną udostępnione na środowiskach DEMO i PROD w późniejszych terminach niż pozostałe funkcjonalności wersji 2.10.1.
+
+- **Pobranie faktury po numerze KSeF (GET `/invoices/ksef/{ksefNumber}`)**  
+  Dodano nagłówki w odpowiedzi:  
+    - `x-ms-meta-acquisition-date` (data nadania numeru KSeF),
+    - `x-ms-meta-permanent-storage-date` (data trwałego zapisu faktury),
+    - `x-ms-meta-hash` - skrót SHA-256 faktury, zakodowany w formacie Base64.
+
+- **OpenAPI**   
+  Uzupełniono definicję `collectiveIdentifierNumbers` w żądaniu POST `/collective-identifiers/invoices` o `minItems`: 1 i `maxItems`: 10, zgodnie z dotychczasowym opisem i działaniem operacji.
+
 ### Wersja 2.10.0
 | Środowisko | Data wdrożenia |
 | ---------- | -------------: |
@@ -34,13 +90,17 @@
   - nadawania uprawnień reprezentanta podmiotu unijnego (POST `/permissions/eu-entities/grants`),
   - wyszukiwania nadanych uprawnień (POST `/permissions/query/eu-entities/grants`). 
 
+- **Identyfikatory zbiorcze**  
+  Poprawiono walidację numeru KSeF w GET `/collective-identifiers/ksef/{ksefNumber}`. Nieprawidłowa suma kontrolna powoduje zwrócenie `400 Bad Request` z kodem `21405` („Błąd walidacji danych wejściowych”).
+
 - **OpenAPI**
   - Dodano do odpowiedzi wycofywanych endpointów nagłówki `Deprecation` i `Sunset`, wskazujące odpowiednio moment oznaczenia operacji jako przestarzałej oraz moment jej wyłączenia. Po wyłączeniu operacja będzie zwracać `410 Gone`.
   - Poprawiono przykłady odpowiedzi GET `/auth/{referenceNumber}`: błędy certyfikatów mają kod `460` zamiast `400`.
   - Drobne aktualizacje opisów i przykładów.
 
 - **Dane testowe**  
-  W żądaniu POST `/testdata/limits/subject/certificate` oznaczono właściwość `enrollment.maxEnrollments` i `certificate.maxCertificates` jako wymagane.
+  - W żądaniu POST `/testdata/limits/subject/certificate` oznaczono właściwość `enrollment.maxEnrollments` i `certificate.maxCertificates` jako wymagane.
+  - Naprawiono cofanie zgody na wystawianie faktur z załącznikiem przez POST `/testdata/attachment/revoke` bez podania `expectedEndDate`. W tym przypadku GET `/permissions/attachments/status` prawidłowo zwraca `isAttachmentAllowed: false`.
 
 ### Wersja 2.9.0
 | Środowisko | Data wdrożenia |

@@ -20,6 +20,7 @@ from mcp_einvoicing_core.peppol.mls_tools import register_peppol_mls_tools
 from mcp_einvoicing_core.peppol.reporting_tools import register_peppol_reporting_tools
 from mcp_einvoicing_core.peppol.tools import register_peppol_tools
 
+from .admin_tools import register_admin_tools
 from .config import KSeFSettings
 from .generator import FA2Generator, FA3Generator
 from .lifecycle import KSeFLifecycleManager, KSeFSearchCriteria, KSeFSubmissionMetadata
@@ -342,7 +343,7 @@ mcp = EInvoicingMCPServer(
     instructions=(
         "MCP server for Polish electronic invoicing.\n"
         "Supports KSeF FA(2) (legacy, read-only), FA(3) (mandatory for KSeF API v2 submissions, "
-        "reconciled against the production API through v2.1.1), "
+        "reconciled against the KSeF API through v2.11.0), "
         "and Peppol BIS 3.0 / EN 16931 UBL.\n"
         "Standard KSeF workflow: generate_fa3_invoice"
         " → validate_fa3_invoice → submit_invoice_to_ksef.\n"
@@ -353,10 +354,14 @@ mcp = EInvoicingMCPServer(
         "peppol_lookup_participant and related Peppol network tools accept a bare "
         "Polish NIP (normalized to Peppol scheme 9945) or a full participant ID.\n"
         "Note: only interactive online sessions (/sessions/online) are supported; "
-        "batch submission (/api/batch/) is not yet implemented."
+        "batch submission (/api/batch/) is not yet implemented.\n"
+        "Administration tools cover token limits, internal identifiers and KSeF certificates; "
+        "tools that change data need a confirmation round trip, and private keys must never "
+        "be passed to them."
     ),
 )
 mcp.register_plugin(_register_pl_tools, "pl")
+mcp.register_plugin(register_admin_tools, "ksef-admin")
 mcp.register_plugin(lambda m: register_peppol_tools(m, id_adapter=_pl_id_adapter), "peppol")
 mcp.register_plugin(register_peppol_reporting_tools, "peppol-reporting")
 mcp.register_plugin(register_peppol_mls_tools, "peppol-mls")

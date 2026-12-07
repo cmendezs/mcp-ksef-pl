@@ -48,6 +48,7 @@ uv sync --all-extras
 | `KSEF_ENVIRONMENT` | `test` | Środowisko KSeF: `production` lub `test` |
 | `KSEF_SESSION_TOKEN` | — | Token sesji KSeF (uzyskiwany przez przepływ challenge-response z MF) |
 | `KSEF_NIP` | — | NIP podmiotu wysyłającego faktury |
+| `KSEF_READ_ONLY` | — | Ustaw `true`, aby odrzucać wszystkie narzędzia zmieniające dane w KSeF |
 | `KSEF_TIMEOUT` | `30` | Limit czasu żądań HTTP w sekundach |
 | `KSEF_VERIFY_MF_KEY_PINNING` | `false` | Wymusza przypinanie SPKI SHA-256 dla certyfikatu szyfrującego MF. Nieaktywne, dopóki odciski palca nie zostaną skonfigurowane dla danego środowiska, nawet jeśli ustawione na `true` |
 | `EINVOICING_PEPPOL_CODELIST_DIR` | — | Lokalny katalog zawierający własną kopię list kodów OpenPeppol eDEC, wymagany przez narzędzia list kodów Peppol (nie dołączony do tego pakietu; zobacz README `mcp-einvoicing-core`) |
@@ -151,6 +152,24 @@ walidację XSD dla każdej instalacji.
 | `submit_invoice_to_ksef` | Przesyła fakturę FA(3) do platformy KSeF i zwraca numer referencyjny |
 | `get_ksef_invoice_status` | Pobiera status przetwarzania faktury według numeru referencyjnego |
 | `search_ksef_invoices` | Wyszukuje faktury w KSeF według zakresu dat i kierunku (sprzedawca/nabywca) |
+
+### Administracja KSeF
+
+| Narzędzie | Opis |
+|-----------|------|
+| `get_ksef_token_limits` | Odczytuje limit tokenów KSeF w kontekście oraz liczbę tokenów pozostałych do wykorzystania |
+| `create_ksef_internal_id` | Tworzy identyfikator wewnętrzny jednostki (InternalId); wymaga potwierdzenia |
+| `rename_ksef_internal_id` | Zmienia nazwę jednostki powiązanej z identyfikatorem wewnętrznym; wymaga potwierdzenia |
+| `search_ksef_internal_ids` | Wyświetla identyfikatory wewnętrzne jednostek |
+| `get_ksef_certificate_enrollment_data` | Odczytuje dane identyfikacyjne, które musi zawierać wniosek o certyfikat KSeF (CSR) |
+| `request_ksef_certificate` | Przesyła wniosek CSR o certyfikat KSeF; wymaga potwierdzenia |
+| `get_ksef_certificate_enrollment_status` | Odczytuje status wniosku o certyfikat |
+| `retrieve_ksef_certificates` | Pobiera wydane certyfikaty według numerów seryjnych |
+| `search_ksef_certificates` | Wyświetla certyfikaty z filtrami, w tym według kontekstu ograniczenia |
+
+Narzędzia korzystają z tego samego AccessToken co wysyłka faktur. Narzędzia certyfikatów wymagają tokenu uzyskanego przez uwierzytelnienie podpisem (XAdES); token systemowy KSeF jest tam odrzucany. Wniosek CSR tworzysz i podpisujesz samodzielnie, a klucze prywatne pozostają po Twojej stronie.
+
+Aby ograniczyć certyfikat do jednego kontekstu, dodaj do CSR jeden atrybut `organizationalUnitName` (OU): `nip-<NIP>`, `internalid-<identyfikator wewnętrzny>` lub `peppolid-<identyfikator dostawcy Peppol>`. Na środowisku produkcyjnym KSeF włącza to ograniczenie od 2027-01-01.
 
 ### Walidacja identyfikatorów
 

@@ -1,11 +1,11 @@
 # mcp-ksef-pl — Specification assets
 
-Reference files for KSeF FA(2) / FA(3) and KSeF API v2 (reconciled against the
-CIRFMF `api-changelog.md` through production release v2.9.0, 2026-10-15; the
-changelog file also lists v2.10.0, which is TEST-only at the time of retrieval and
-is not reflected in the OpenAPI file). Of the v2.1.1 to v2.9.0 deltas only the
-`encryption.publicKeyId` selector (v2.5.0) affects this package's session-open call;
-the rest is auth, permissions, collective identifiers, rate limits and documentation.
+Reference files for KSeF FA(2) / FA(3) and KSeF API v2, reconciled against the
+CIRFMF `api-changelog.md` through v2.11.0 (2026-12-07, reviewed on the TEST build;
+production date of v2.11.0: 2026-12-10, certificate context restriction on
+production: 2027-01-01). Invoice submission, status and search endpoints are
+unchanged since v2.9.0. v2.11.0 adds internal identifier, token limit and
+certificate context operations, which `administration.py` implements.
 All files sourced from the official CIRFMF ksef-docs repository
 (`https://github.com/CIRFMF/ksef-docs`).
 
@@ -28,9 +28,9 @@ not part of the wheel.
 
 | File | Description | Version | Retrieved |
 |---|---|---|---|
-| `ksef-api-v2-openapi.json` | KSeF REST API v2 OpenAPI specification (production release v2.9.0) | v2.9.0 | 2026-11-16 |
-| `ksef-api-v2.10.1-test-openapi.json` | KSeF REST API v2 OpenAPI specification, TEST environment build (adds `rev2` token and auth operations and `/testdata/*`; no change to the endpoints this package uses) | v2.10.1 (TEST) | 2026-11-30 |
-| `ksef-api-changelog.md` | CIRFMF API changelog (Polish), through v2.10.0 (TEST) | v2.10.0 | 2026-11-16 |
+| `ksef-api-v2-openapi.json` | KSeF REST API v2 OpenAPI specification, production build | v2.10.1 | 2026-12-07 |
+| `ksef-api-v2.11.0-test-openapi.json` | KSeF REST API v2 OpenAPI specification, TEST environment build; request shapes of the administration tools | v2.11.0 (TEST) | 2026-12-07 |
+| `ksef-api-changelog.md` | CIRFMF API changelog (Polish), through v2.11.0 | v2.11.0 | 2026-12-07 |
 | `ksef-v2-fa3-migration-announcement-20250630.pdf` | Official MF announcement for FA(3) mandate and KSeF v2 rollout | — | 2026-05-18 |
 
 ## Key namespaces

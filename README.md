@@ -48,6 +48,7 @@ uv sync --all-extras
 | `KSEF_ENVIRONMENT` | `test` | KSeF environment: `production` or `test` |
 | `KSEF_SESSION_TOKEN` | — | KSeF session token (obtained through the challenge-response flow with MF) |
 | `KSEF_NIP` | — | NIP of the entity submitting invoices |
+| `KSEF_READ_ONLY` | — | Set to `true` to refuse every tool that changes data at KSeF |
 | `KSEF_TIMEOUT` | `30` | HTTP request timeout in seconds |
 | `KSEF_VERIFY_MF_KEY_PINNING` | `false` | Enforce SPKI SHA-256 pinning on the MF encryption certificate. No-op until fingerprints are populated for the active environment, even when set to `true` |
 | `EINVOICING_PEPPOL_CODELIST_DIR` | — | Local directory containing your own copy of the OpenPeppol eDEC Code Lists, required by the Peppol codelist tools (not bundled with this package; see `mcp-einvoicing-core` README) |
@@ -151,6 +152,24 @@ of the box for every installation.
 | `submit_invoice_to_ksef` | Submits an FA(3) invoice to the KSeF platform and returns a reference number |
 | `get_ksef_invoice_status` | Retrieves the processing status of an invoice by its reference number |
 | `search_ksef_invoices` | Searches invoices in KSeF by date range and direction (seller/buyer) |
+
+### KSeF administration
+
+| Tool | Description |
+|------|-------------|
+| `get_ksef_token_limits` | Reads the KSeF token limit of the context and the number of tokens still available |
+| `create_ksef_internal_id` | Creates an internal unit identifier (InternalId); needs confirmation |
+| `rename_ksef_internal_id` | Renames the unit behind an internal identifier; needs confirmation |
+| `search_ksef_internal_ids` | Lists internal unit identifiers |
+| `get_ksef_certificate_enrollment_data` | Reads the identification data that a KSeF certificate request (CSR) must contain |
+| `request_ksef_certificate` | Submits a CSR for a KSeF certificate; needs confirmation |
+| `get_ksef_certificate_enrollment_status` | Reads the status of a certificate request |
+| `retrieve_ksef_certificates` | Downloads issued certificates by serial number |
+| `search_ksef_certificates` | Lists certificates, with filters including the restriction context |
+
+These tools use the same AccessToken as invoice submission. The certificate tools require a token obtained with a signature (XAdES) authentication; KSeF refuses a KSeF system token there. You build and sign the CSR yourself, and private keys stay on your side.
+
+To restrict a certificate to one context, add a single `organizationalUnitName` (OU) attribute to the CSR: `nip-<NIP>`, `internalid-<internal id>` or `peppolid-<Peppol provider id>`. KSeF enables this restriction on production from 2027-01-01.
 
 ### Identifier validation
 
