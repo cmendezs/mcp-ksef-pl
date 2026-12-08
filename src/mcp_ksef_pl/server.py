@@ -178,15 +178,19 @@ async def submit_invoice_to_ksef(
         )
     gate = ConfirmationGate.get_default()
     token: str | None = confirmation_token or None
-    if not gate.is_confirmed(token):
+    action = "submit_invoice_to_ksef"
+    # session_token and its expiry are left out: a refreshed token sends the same invoice.
+    payload = {"environment": KSeFSettings().environment, "xml_content": xml_content}
+    if not gate.is_confirmed(token, action=action, payload=payload):
         size_kb = round(len(xml_content.encode()) / 1024, 1)
         return gate.pending_response(
-            action="submit_invoice_to_ksef",
+            action=action,
             summary=(
                 f"Submit a {size_kb} KB FA(3) XML invoice to KSeF (API v2). "
                 "This action is irreversible once accepted by the Ministry of Finance platform."
             ),
             token=token,
+            payload=payload,
         )
 
     settings = KSeFSettings()

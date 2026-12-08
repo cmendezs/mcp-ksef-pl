@@ -41,6 +41,11 @@ mcp-publisher publish
 
 ## Changelog
 
+### [0.11.1] - 2026-12-08
+
+- Security: a confirmation token now only confirms the tool and the arguments it was issued for. Previously any unexpired token was accepted, so a token issued for one sign, submit or delete tool could execute another one, or the same one with different arguments.
+- Lower-bound pin on `mcp-einvoicing-core` raised to `>=1.39.0`.
+
 ### [0.11.0] - 2026-12-07
 
 - Nine KSeF administration tools: token limits, internal identifiers and KSeF certificates (KSeF API 2.11.0).

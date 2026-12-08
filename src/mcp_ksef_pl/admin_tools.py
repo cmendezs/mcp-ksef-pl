@@ -29,13 +29,22 @@ def _client(session_token: str) -> KSeFAdminClient:
 
 
 def _confirm(
-    action: str, summary: str, confirmation_token: str
+    action: str, summary: str, confirmation_token: str, arguments: dict[str, Any]
 ) -> tuple[ConfirmationGate, str | None, dict[str, Any] | None]:
-    """Return the gate, the token, and the pending response when confirmation is still needed."""
+    """Return the gate, the token, and the pending response when confirmation is still needed.
+
+    The token is bound to the action, the KSeF environment and *arguments*, which holds
+    every tool argument that changes the request. session_token is left out: a refreshed
+    token sends the same request.
+    """
     gate = ConfirmationGate.get_default()
     token: str | None = confirmation_token or None
-    if not gate.is_confirmed(token):
-        return gate, token, gate.pending_response(action=action, summary=summary, token=token)
+    payload = {"environment": KSeFSettings().environment, **arguments}
+    if not gate.is_confirmed(token, action=action, payload=payload):
+        pending = gate.pending_response(
+            action=action, summary=summary, token=token, payload=payload
+        )
+        return gate, token, pending
     return gate, token, None
 
 
@@ -77,6 +86,7 @@ async def create_ksef_internal_id(
         "create_ksef_internal_id",
         f"Create the KSeF internal identifier {internal_id} named {name!r}.",
         confirmation_token,
+        {"internal_id": internal_id, "name": name},
     )
     if pending is not None:
         return pending
@@ -103,6 +113,7 @@ async def rename_ksef_internal_id(
         "rename_ksef_internal_id",
         f"Rename the KSeF internal identifier {internal_id} to {name!r}.",
         confirmation_token,
+        {"internal_id": internal_id, "name": name},
     )
     if pending is not None:
         return pending
@@ -191,6 +202,12 @@ async def request_ksef_certificate(
         f"Request a KSeF {request.certificate_type.value} certificate named "
         f"{certificate_name!r}, {scope}.",
         confirmation_token,
+        {
+            "certificate_name": certificate_name,
+            "certificate_type": certificate_type,
+            "csr": csr,
+            "valid_from": valid_from,
+        },
     )
     if pending is not None:
         return pending
