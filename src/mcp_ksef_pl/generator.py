@@ -54,7 +54,7 @@ from .models import (
 
 _NS = "http://crd.gov.pl/wzor/2023/06/29/12648/"
 _NS3 = "http://crd.gov.pl/wzor/2025/06/25/13775/"
-_SYSTEM_INFO = "mcp-ksef-pl/0.12.0"
+_SYSTEM_INFO = "mcp-ksef-pl/0.12.1"
 
 
 class _VatBand(NamedTuple):

@@ -41,6 +41,11 @@ mcp-publisher publish
 
 ## Changelog
 
+### [0.12.1] - 2026-12-31
+
+- Security: `get_ksef_invoice_status` validates the session and invoice reference numbers before placing them in the KSeF API path.
+- Core pin raised to `>=1.43.0`.
+
 ### [0.12.0] - 2026-12-31
 
 - FA(2) and FA(3) invoices with 0%, exempt, out-of-scope and reverse-charge sales follow the official schema: right total, rate code and annotation. They were schema-invalid before, and 0% intra-EU and export sales were refused.

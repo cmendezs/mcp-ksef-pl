@@ -64,6 +64,7 @@ from mcp_einvoicing_core import (
     SubmitResult,
 )
 from mcp_einvoicing_core.logging_utils import get_logger
+from mcp_einvoicing_core.path_safety import safe_path_segment
 
 from ._encryption import InvoiceEnvelope, load_mf_public_key
 from .config import KSeFSettings
@@ -79,6 +80,10 @@ _FORM_CODE_FA3 = {
     "schemaVersion": "1-0E",
     "value": "FA",
 }
+
+
+def _segment(reference: str) -> str:
+    return safe_path_segment(reference, "reference number")
 
 
 class KSeFClient(BaseEInvoicingClient):
@@ -183,7 +188,7 @@ class KSeFClient(BaseEInvoicingClient):
         """
         response = await self._request(
             "POST",
-            f"/sessions/online/{session_reference}/invoices",
+            f"/sessions/online/{_segment(session_reference)}/invoices",
             json=send_payload,
         )
         data: dict[str, Any] = response.json()
@@ -197,7 +202,7 @@ class KSeFClient(BaseEInvoicingClient):
 
     async def close_online_session(self, session_reference: str) -> None:
         """POST /sessions/online/{sessionRef}/close — close session, trigger UPO."""
-        await self._request("POST", f"/sessions/online/{session_reference}/close")
+        await self._request("POST", f"/sessions/online/{_segment(session_reference)}/close")
 
     # ------------------------------------------------------------------
     # Status and search (v2)
@@ -211,13 +216,13 @@ class KSeFClient(BaseEInvoicingClient):
         """GET /sessions/{sessionRef}/invoices/{invoiceRef} — invoice status."""
         response = await self._request(
             "GET",
-            f"/sessions/{session_reference}/invoices/{invoice_reference}",
+            f"/sessions/{_segment(session_reference)}/invoices/{_segment(invoice_reference)}",
         )
         return response.json()  # type: ignore[no-any-return]
 
     async def get_session_status(self, session_reference: str) -> dict[str, Any]:
         """GET /sessions/{sessionRef} — overall session status."""
-        response = await self._request("GET", f"/sessions/{session_reference}")
+        response = await self._request("GET", f"/sessions/{_segment(session_reference)}")
         return response.json()  # type: ignore[no-any-return]
 
     async def query_invoices(self, payload: dict[str, Any]) -> dict[str, Any]:

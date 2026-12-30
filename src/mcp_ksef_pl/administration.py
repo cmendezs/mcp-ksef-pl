@@ -19,6 +19,7 @@ from typing import Any
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from mcp_einvoicing_core import PlatformError
+from mcp_einvoicing_core.path_safety import safe_path_segment
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
@@ -152,13 +153,6 @@ def csr_context_restriction(csr_b64: str, certificate_type: CertificateType) -> 
     return f"{prefix}-{identifier}"
 
 
-def _path_value(value: str, pattern: str, label: str) -> str:
-    """Return *value* if it matches *pattern*, so it is safe to place in a URL path."""
-    if not re.fullmatch(pattern, value):
-        raise ValueError(f"Invalid {label}: {value!r}.")
-    return value
-
-
 class KSeFAdminClient(KSeFClient):
     """KSeF API v2 administration endpoints."""
 
@@ -189,7 +183,7 @@ class KSeFAdminClient(KSeFClient):
 
     async def rename_internal_id(self, internal_id: str, request: RenameInternalIdRequest) -> None:
         """POST /internal-ids/{internalId} (204)."""
-        safe_id = _path_value(internal_id, _INTERNAL_ID_PATTERN, "internal identifier")
+        safe_id = safe_path_segment(internal_id, "internal identifier", _INTERNAL_ID_PATTERN)
         await self._request("POST", f"/internal-ids/{safe_id}", json=request.payload())
 
     async def query_internal_ids(
@@ -227,7 +221,7 @@ class KSeFAdminClient(KSeFClient):
 
     async def get_enrollment_status(self, reference_number: str) -> dict[str, Any]:
         """GET /certificates/enrollments/{referenceNumber}."""
-        safe_ref = _path_value(reference_number, _REFERENCE_PATTERN, "reference number")
+        safe_ref = safe_path_segment(reference_number, "reference number", _REFERENCE_PATTERN)
         return await self._json("GET", f"/certificates/enrollments/{safe_ref}")
 
     async def retrieve_certificates(self, request: RetrieveCertificatesRequest) -> dict[str, Any]:

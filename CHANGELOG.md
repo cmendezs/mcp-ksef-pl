@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.12.1] - 2026-12-31
+
+### Security
+- `get_ksef_invoice_status` validates the session and invoice reference numbers before placing them in the KSeF API path. A value containing `../`, `?` or `#` could previously redirect the request to another endpoint of the same host.
+
+### Changed
+- Lower-bound pin on `mcp-einvoicing-core` raised to `>=1.43.0`.
+
+---
+
 ## [0.12.0] - 2026-12-31
 
 ### Fixed
