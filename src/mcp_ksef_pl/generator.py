@@ -53,7 +53,7 @@ from .models import (
 
 _NS = "http://crd.gov.pl/wzor/2023/06/29/12648/"
 _NS3 = "http://crd.gov.pl/wzor/2025/06/25/13775/"
-_SYSTEM_INFO = "mcp-ksef-pl/0.11.2"
+_SYSTEM_INFO = "mcp-ksef-pl/0.11.3"
 
 # Mapping from VAT rate (Decimal) to FA(2) P_13_x / P_14_x field index
 _VAT_RATE_FIELD: dict[str, int] = {
@@ -67,6 +67,7 @@ _EXEMPT_FIELD = 5  # P_13_5: exempt (zwolnienie z VAT)
 # fractionDigits of the line field types, identical in the FA(2) and FA(3) XSDs
 _QUANTITY_DECIMALS = 6  # TIlosci (P_8B)
 _UNIT_PRICE_DECIMALS = 8  # TKwotowy2 (P_9A)
+_DISCOUNT_DECIMALS = 8  # TKwotowy2 (P_10)
 
 # UNCL5305 category to KSeF exemption code
 _KSEF_EXEMPTION: dict[str, str] = {"AE": "OO", "O": "NP", "E": "ZW"}
@@ -114,6 +115,30 @@ def _unit_price(line: EN16931LineItem) -> str:
         line_id=line.line_id,
         name=name,
         tag="P_9A",
+    )
+
+
+def _line_discount(line: EN16931LineItem) -> str | None:
+    """Format P_10, the total of the line allowances (BG-27), or None if there is none.
+
+    P_10 holds the discounts that are not already part of the net unit price.
+    The FA schemas have no line field for a charge (BG-28), so one is refused
+    rather than dropped or offset against the discounts.
+    """
+    if any(item.is_charge and item.amount for item in line.line_allowances):
+        raise DocumentGenerationError(
+            f"line {line.line_id}: the KSeF schema has no field for a line charge; "
+            "include it in unit_price or invoice it as a separate line."
+        )
+    total = sum((item.amount for item in line.line_allowances), Decimal("0"))
+    if not total:
+        return None
+    return _line_decimal(
+        total,
+        _DISCOUNT_DECIMALS,
+        line_id=line.line_id,
+        name=f"line_allowances total {total}",
+        tag="P_10",
     )
 
 
@@ -480,6 +505,7 @@ def _wiersz_lines(invoice: KSeFInvoice) -> str:
             tag="P_8B",
         )
         unit_price = _unit_price(line)
+        discount = _line_discount(line)
         row_lines = [
             "<FaWiersz>",
             f"  <NrWierszaFa>{_escape(line.line_id)}</NrWierszaFa>",
@@ -487,6 +513,10 @@ def _wiersz_lines(invoice: KSeFInvoice) -> str:
             f"  <P_8A>{_escape(line.unit_code or 'szt')}</P_8A>",
             f"  <P_8B>{quantity}</P_8B>",
             f"  <P_9A>{unit_price}</P_9A>",
+        ]
+        if discount:
+            row_lines.append(f"  <P_10>{discount}</P_10>")
+        row_lines += [
             f"  <P_11>{_d(line.line_net_amount)}</P_11>",
             f"  <P_12>{_escape(rate_str)}</P_12>",
         ]

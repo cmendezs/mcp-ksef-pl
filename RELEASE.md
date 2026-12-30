@@ -41,6 +41,11 @@ mcp-publisher publish
 
 ## Changelog
 
+### [0.11.3] - 2026-12-30
+
+- FA(2) and FA(3) lines write the total of the line allowances to `P_10`; they were ignored before. Line charges are refused, because the schemas have no line field for them.
+- `parse_fa2_invoice` returns the line discount as `discount_net`.
+
 ### [0.11.2] - 2026-12-30
 
 - FA(2) and FA(3) lines keep up to 6 decimals in the quantity (`P_8B`) and up to 8 in the unit price (`P_9A`) instead of rounding both to 2. Values with more decimals are refused with an error that names the line and the field.

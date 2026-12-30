@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.11.3] - 2026-12-30
+
+### Fixed
+- FA(2) and FA(3) invoice lines write the total of the line allowances to `P_10`, the field for discounts that are not part of the net unit price. `line_allowances` was ignored, so the discount did not appear on the invoice. Up to 8 decimals are kept; more are refused.
+
+### Added
+- `parse_fa2_invoice` returns the line discount (`P_10`) as `discount_net`. It is empty when the line has none.
+
+### Changed
+- `generate_fa2_invoice` and `generate_fa3_invoice` refuse a line charge, which was ignored before. The schemas have no line field for it: include it in the unit price or invoice it as a separate line.
+
+---
+
 ## [0.11.2] - 2026-12-30
 
 ### Fixed

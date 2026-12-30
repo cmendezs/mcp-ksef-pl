@@ -80,6 +80,7 @@ class FA2Parser(BaseDocumentParser):
                     "unit": _text(row, "fa:P_8A", ns),
                     "quantity": _text(row, "fa:P_8B", ns),
                     "unit_price_net": _text(row, "fa:P_9A", ns),
+                    "discount_net": _text(row, "fa:P_10", ns),
                     "line_total_net": _text(row, "fa:P_11", ns),
                     "vat_rate": _text(row, "fa:P_12", ns),
                     "vat_exemption_code": _text(row, "fa:P_12_XII", ns),

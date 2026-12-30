@@ -74,6 +74,9 @@ async def generate_fa2_invoice(invoice: KSeFInvoice) -> str:
     schema limits). Values with more decimals are refused, not rounded.
     A price given per unit_price_base_quantity units is converted to the
     price of one unit.
+    Line allowances are written as the line discount (P_10); line_net_amount
+    must already be reduced by them. Line charges are refused, because the
+    schema has no field for them.
     """
     return await _fa2_generator.generate(invoice)
 
@@ -95,6 +98,9 @@ async def generate_fa3_invoice(
     schema limits). Values with more decimals are refused, not rounded.
     A price given per unit_price_base_quantity units is converted to the
     price of one unit.
+    Line allowances are written as the line discount (P_10); line_net_amount
+    must already be reduced by them. Line charges are refused, because the
+    schema has no field for them.
 
     Use the optional `options` parameter to supply:
       - IPKSeF / LinkDoPlatnosci payment identifiers (PL-2.2)
