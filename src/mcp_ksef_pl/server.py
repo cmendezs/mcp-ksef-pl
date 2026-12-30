@@ -69,6 +69,11 @@ async def generate_fa2_invoice(invoice: KSeFInvoice) -> str:
 
     Returns the FA(2) XML string ready for submission to KSeF.
     The seller's nip must be a Polish NIP (10 digits).
+
+    Line quantities may have up to 6 decimals and unit prices up to 8 (KSeF
+    schema limits). Values with more decimals are refused, not rounded.
+    A price given per unit_price_base_quantity units is converted to the
+    price of one unit.
     """
     return await _fa2_generator.generate(invoice)
 
@@ -85,6 +90,11 @@ async def generate_fa3_invoice(
     The seller's nip must be a Polish NIP (10 digits).
     The buyer's nip may be a Polish NIP, eu_vat_country/eu_vat_id for EU
     cross-border, or neither (emits <BrakID>).
+
+    Line quantities may have up to 6 decimals and unit prices up to 8 (KSeF
+    schema limits). Values with more decimals are refused, not rounded.
+    A price given per unit_price_base_quantity units is converted to the
+    price of one unit.
 
     Use the optional `options` parameter to supply:
       - IPKSeF / LinkDoPlatnosci payment identifiers (PL-2.2)

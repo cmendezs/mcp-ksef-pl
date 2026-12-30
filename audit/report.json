@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-07T22:08:12.077931+00:00",
+  "generated_at": "2026-12-30T22:49:15.031860+00:00",
   "pkg_name": "mcp-ksef-pl",
-  "pkg_version": "0.11.1",
-  "core_version": "1.39.0",
+  "pkg_version": "0.11.2",
+  "core_version": "1.42.0",
   "core_version_compatible": true,
   "exit_code": 1,
   "total_blocking": 0,
@@ -1315,7 +1315,7 @@
           "tag": "[OK]",
           "severity": "OK",
           "symbol": "mcp-einvoicing-core",
-          "message": "Installed: 1.39.0 | Declared range: >=1.39.0,<2.0.0 | Compatible: True"
+          "message": "Installed: 1.42.0 | Declared range: >=1.39.0,<2.0.0 | Compatible: True"
         }
       ]
     },

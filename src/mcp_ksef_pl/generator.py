@@ -37,8 +37,8 @@ from mcp_einvoicing_core import (
     DocumentGenerationError,
     format_amount,
 )
-from mcp_einvoicing_core.en16931 import EN16931Tax
-from mcp_einvoicing_core.xml_utils import sanitize_xml_text
+from mcp_einvoicing_core.en16931 import EN16931LineItem, EN16931Tax
+from mcp_einvoicing_core.xml_utils import format_quantity, sanitize_xml_text
 from mcp_einvoicing_core.xml_utils import xml_escape as _raw_xml_escape
 
 from .models import (
@@ -53,7 +53,7 @@ from .models import (
 
 _NS = "http://crd.gov.pl/wzor/2023/06/29/12648/"
 _NS3 = "http://crd.gov.pl/wzor/2025/06/25/13775/"
-_SYSTEM_INFO = "mcp-ksef-pl/0.11.1"
+_SYSTEM_INFO = "mcp-ksef-pl/0.11.2"
 
 # Mapping from VAT rate (Decimal) to FA(2) P_13_x / P_14_x field index
 _VAT_RATE_FIELD: dict[str, int] = {
@@ -64,6 +64,10 @@ _VAT_RATE_FIELD: dict[str, int] = {
 }
 _EXEMPT_FIELD = 5  # P_13_5: exempt (zwolnienie z VAT)
 
+# fractionDigits of the line field types, identical in the FA(2) and FA(3) XSDs
+_QUANTITY_DECIMALS = 6  # TIlosci (P_8B)
+_UNIT_PRICE_DECIMALS = 8  # TKwotowy2 (P_9A)
+
 # UNCL5305 category to KSeF exemption code
 _KSEF_EXEMPTION: dict[str, str] = {"AE": "OO", "O": "NP", "E": "ZW"}
 
@@ -71,6 +75,46 @@ _KSEF_EXEMPTION: dict[str, str] = {"AE": "OO", "O": "NP", "E": "ZW"}
 def _d(value: Decimal) -> str:
     """Round to 2 dp and format as string."""
     return format_amount(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _line_decimal(value: Decimal, max_decimals: int, *, line_id: str, name: str, tag: str) -> str:
+    """Format a line quantity or unit price without losing precision.
+
+    Raises:
+        DocumentGenerationError: If the value has more significant decimals than
+            the XSD type of ``tag`` allows. Rounding here would silently change
+            a legally binding invoice value.
+    """
+    formatted = format_quantity(value, max_decimals=max_decimals, min_decimals=2)
+    if Decimal(formatted) != value:
+        raise DocumentGenerationError(
+            f"line {line_id}: {name} has more than the {max_decimals} decimal places "
+            f"the KSeF schema allows for {tag}; round it before generating the invoice."
+        )
+    return formatted
+
+
+def _unit_price(line: EN16931LineItem) -> str:
+    """Format P_9A, the net price of one unit.
+
+    The FA schemas have no counterpart to the EN 16931 price base quantity
+    (BT-149), so a price given per N units is divided by N.
+    """
+    base = line.unit_price_base_quantity
+    if base <= 0:
+        raise DocumentGenerationError(
+            f"line {line.line_id}: unit_price_base_quantity {base} must be greater than zero."
+        )
+    name = f"unit_price {line.unit_price}"
+    if base != 1:
+        name += f" / unit_price_base_quantity {base}"
+    return _line_decimal(
+        line.unit_price / base,
+        _UNIT_PRICE_DECIMALS,
+        line_id=line.line_id,
+        name=name,
+        tag="P_9A",
+    )
 
 
 def _escape(text: str) -> str:
@@ -428,13 +472,21 @@ def _wiersz_lines(invoice: KSeFInvoice) -> str:
             str(int(line.tax_rate)) if line.tax_rate == int(line.tax_rate) else str(line.tax_rate)
         )
         exempt_code = _ksef_exempt_code(line.tax_category)
+        quantity = _line_decimal(
+            line.quantity,
+            _QUANTITY_DECIMALS,
+            line_id=line.line_id,
+            name=f"quantity {line.quantity}",
+            tag="P_8B",
+        )
+        unit_price = _unit_price(line)
         row_lines = [
             "<FaWiersz>",
             f"  <NrWierszaFa>{_escape(line.line_id)}</NrWierszaFa>",
             f"  <P_7>{_escape(line.name)}</P_7>",
             f"  <P_8A>{_escape(line.unit_code or 'szt')}</P_8A>",
-            f"  <P_8B>{format_amount(line.quantity)}</P_8B>",
-            f"  <P_9A>{_d(line.unit_price)}</P_9A>",
+            f"  <P_8B>{quantity}</P_8B>",
+            f"  <P_9A>{unit_price}</P_9A>",
             f"  <P_11>{_d(line.line_net_amount)}</P_11>",
             f"  <P_12>{_escape(rate_str)}</P_12>",
         ]

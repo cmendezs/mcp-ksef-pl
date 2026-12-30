@@ -41,6 +41,11 @@ mcp-publisher publish
 
 ## Changelog
 
+### [0.11.2] - 2026-12-30
+
+- FA(2) and FA(3) lines keep up to 6 decimals in the quantity (`P_8B`) and up to 8 in the unit price (`P_9A`) instead of rounding both to 2. Values with more decimals are refused with an error that names the line and the field.
+- `P_9A` is now the price of one unit when `unit_price_base_quantity` is not 1; the base quantity was ignored before.
+
 ### [0.11.1] - 2026-12-08
 
 - Security: a confirmation token now only confirms the tool and the arguments it was issued for. Previously any unexpired token was accepted, so a token issued for one sign, submit or delete tool could execute another one, or the same one with different arguments.

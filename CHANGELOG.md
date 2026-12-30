@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.11.2] - 2026-12-30
+
+### Fixed
+- FA(2) and FA(3) invoice lines keep the decimals of the quantity (`P_8B`, up to 6) and the net unit price (`P_9A`, up to 8), as the official schemas allow. Both were rounded to 2 decimals, so a quantity of 1.255 was written as 1.26 and a unit price of 0.0125 as 0.01. Correction invoices were affected as well. Values with up to 2 decimals are written as before.
+- FA(2) and FA(3) invoice lines take `unit_price_base_quantity` into account: `P_9A` is now the price of one unit. The base quantity was ignored, so a price of 125 per 100 units was written as 125 per unit instead of 1.25.
+
+### Changed
+- `generate_fa2_invoice` and `generate_fa3_invoice` refuse a quantity with more than 6 decimals or a unit price with more than 8, with an error that names the line and the field. Such values were rounded silently before; round them in the input to the precision you want on the invoice. The same applies when a price divided by its base quantity needs more than 8 decimals (for example 10 per 3 units), and a base quantity of zero or less is refused.
+
+---
+
 ## [0.11.1] - 2026-12-08
 
 ### Security

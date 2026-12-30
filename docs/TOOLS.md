@@ -185,6 +185,11 @@ Generate a KSeF-compliant FA(2) XML invoice from structured invoice data.
 Returns the FA(2) XML string ready for submission to KSeF.
 The seller's nip must be a Polish NIP (10 digits).
 
+Line quantities may have up to 6 decimals and unit prices up to 8 (KSeF
+schema limits). Values with more decimals are refused, not rounded.
+A price given per unit_price_base_quantity units is converted to the
+price of one unit.
+
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `invoice` | object | yes |  | EN 16931 invoice extended for KSeF FA(2)/FA(3) submission.  National extensions:   numer_ksef  — KSeF reference number, assigned by the platform post-clearance.                 Not present on the outbound document; populated from the                 clearance response and stored here for tracking.  The _allowed_profiles class variable is left as None because KSeF does not use EN 16931 GuidelineID URNs. The profile field should be set to the KSeF schema identifier or left to the generating tool's convention. |
@@ -199,6 +204,11 @@ Use this tool, not generate_fa2_invoice, before calling submit_invoice_to_ksef.
 The seller's nip must be a Polish NIP (10 digits).
 The buyer's nip may be a Polish NIP, eu_vat_country/eu_vat_id for EU
 cross-border, or neither (emits <BrakID>).
+
+Line quantities may have up to 6 decimals and unit prices up to 8 (KSeF
+schema limits). Values with more decimals are refused, not rounded.
+A price given per unit_price_base_quantity units is converted to the
+price of one unit.
 
 Use the optional `options` parameter to supply:
   - IPKSeF / LinkDoPlatnosci payment identifiers (PL-2.2)
