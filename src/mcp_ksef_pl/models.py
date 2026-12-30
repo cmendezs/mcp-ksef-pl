@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
+from typing import Literal
 
 from mcp_einvoicing_core.en16931 import (
     EN16931Address,
@@ -80,6 +81,7 @@ class KSeFInvoice(EN16931Invoice):
       numer_ksef  — KSeF reference number, assigned by the platform post-clearance.
                     Not present on the outbound document; populated from the
                     clearance response and stored here for tracking.
+      exemption_legal_basis: kind of legal basis stated for exempt sales.
 
     The _allowed_profiles class variable is left as None because KSeF does not
     use EN 16931 GuidelineID URNs. The profile field should be set to the KSeF
@@ -94,6 +96,14 @@ class KSeFInvoice(EN16931Invoice):
             "KSeF reference number assigned by the platform after clearance. "
             "Format: NIP(10) + date(8) + sequence(20) + checksum(2). "
             "Not emitted in the outbound XML; used for lifecycle tracking."
+        ),
+    )
+    exemption_legal_basis: Literal["act", "directive", "other"] = Field(
+        "act",
+        description=(
+            "Kind of legal basis given in exemption_reason of exempt (category E) tax lines: "
+            "'act' = Polish act or regulation (P_19A), 'directive' = Directive 2006/112/EC "
+            "(P_19B), 'other' = another legal basis (P_19C)."
         ),
     )
 

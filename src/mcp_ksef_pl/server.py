@@ -76,7 +76,16 @@ async def generate_fa2_invoice(invoice: KSeFInvoice) -> str:
     price of one unit.
     Line allowances are written as the line discount (P_10); line_net_amount
     must already be reduced by them. Line charges are refused, because the
-    schema has no field for them.
+    schema has no field for them. Document-level allowances and charges are
+    refused for the same reason: spread an allowance over the lines, and
+    invoice a charge as a separate line.
+
+    VAT categories: S (23, 8 or 5%), Z (0% domestic), K (0% intra-EU supply of
+    goods), G (0% export), E (exempt), O (outside the scope of Polish VAT) and
+    AE (reverse charge: domestic when the buyer has a NIP, services to another
+    EU country when the buyer has an EU VAT number instead). For E, give the
+    legal basis in exemption_reason of the tax line, and its kind in
+    exemption_legal_basis.
     """
     return await _fa2_generator.generate(invoice)
 
@@ -100,7 +109,16 @@ async def generate_fa3_invoice(
     price of one unit.
     Line allowances are written as the line discount (P_10); line_net_amount
     must already be reduced by them. Line charges are refused, because the
-    schema has no field for them.
+    schema has no field for them. Document-level allowances and charges are
+    refused for the same reason: spread an allowance over the lines, and
+    invoice a charge as a separate line.
+
+    VAT categories: S (23, 8 or 5%), Z (0% domestic), K (0% intra-EU supply of
+    goods), G (0% export), E (exempt), O (outside the scope of Polish VAT) and
+    AE (reverse charge: domestic when the buyer has a NIP, services to another
+    EU country when the buyer has an EU VAT number instead). For E, give the
+    legal basis in exemption_reason of the tax line, and its kind in
+    exemption_legal_basis.
 
     Use the optional `options` parameter to supply:
       - IPKSeF / LinkDoPlatnosci payment identifiers (PL-2.2)

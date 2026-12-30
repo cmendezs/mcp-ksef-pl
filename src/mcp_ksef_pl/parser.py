@@ -35,6 +35,11 @@ def _text(element: Any, xpath: str, ns: dict[str, str]) -> str:
     return nodes[0].text.strip() if nodes and nodes[0].text else ""
 
 
+def _exemption_code(rate: str) -> str:
+    """Return the P_12 value when it is a code ("zw", "oo", "np"), or "" for a rate."""
+    return "" if rate.isdigit() else rate
+
+
 def _parse_party(el: Any, ns: dict[str, str]) -> dict[str, Any]:
     return {
         "nip": _text(el, ".//fa:NIP", ns),
@@ -83,7 +88,7 @@ class FA2Parser(BaseDocumentParser):
                     "discount_net": _text(row, "fa:P_10", ns),
                     "line_total_net": _text(row, "fa:P_11", ns),
                     "vat_rate": _text(row, "fa:P_12", ns),
-                    "vat_exemption_code": _text(row, "fa:P_12_XII", ns),
+                    "vat_exemption_code": _exemption_code(_text(row, "fa:P_12", ns)),
                 }
             )
 
@@ -103,9 +108,17 @@ class FA2Parser(BaseDocumentParser):
                 "vat_8": _text(fa, "fa:P_14_2", ns),
                 "net_5": _text(fa, "fa:P_13_3", ns),
                 "vat_5": _text(fa, "fa:P_14_3", ns),
-                "net_0": _text(fa, "fa:P_13_4", ns),
-                "vat_0": _text(fa, "fa:P_14_4", ns),
-                "net_exempt": _text(fa, "fa:P_13_5", ns),
+                "net_taxi": _text(fa, "fa:P_13_4", ns),
+                "vat_taxi": _text(fa, "fa:P_14_4", ns),
+                "net_oss": _text(fa, "fa:P_13_5", ns),
+                "vat_oss": _text(fa, "fa:P_14_5", ns),
+                "net_0": _text(fa, "fa:P_13_6_1", ns),
+                "net_0_wdt": _text(fa, "fa:P_13_6_2", ns),
+                "net_0_export": _text(fa, "fa:P_13_6_3", ns),
+                "net_exempt": _text(fa, "fa:P_13_7", ns),
+                "net_outside_scope": _text(fa, "fa:P_13_8", ns),
+                "net_eu_services": _text(fa, "fa:P_13_9", ns),
+                "net_reverse_charge": _text(fa, "fa:P_13_10", ns),
                 "gross_total": _text(fa, "fa:P_15", ns),
                 "note": _text(fa, "fa:StopkaFaktury", ns),
             },
@@ -142,7 +155,6 @@ class FA2Parser(BaseDocumentParser):
             (Decimal("23"), "net_23", "vat_23"),
             (Decimal("8"), "net_8", "vat_8"),
             (Decimal("5"), "net_5", "vat_5"),
-            (Decimal("0"), "net_0", "vat_0"),
         ]:
             net_str = inv.get(net_key, "")
             if net_str:
@@ -151,6 +163,25 @@ class FA2Parser(BaseDocumentParser):
                         vat_rate=rate,
                         taxable_base=Decimal(net_str),
                         vat_amount=Decimal(inv.get(vat_key, "0") or "0"),
+                    )
+                )
+
+        for net_key, code in [
+            ("net_0", None),
+            ("net_0_wdt", None),
+            ("net_0_export", None),
+            ("net_exempt", "zw"),
+            ("net_outside_scope", "np"),
+            ("net_eu_services", "np"),
+            ("net_reverse_charge", "oo"),
+        ]:
+            if inv.get(net_key):
+                vat_summary.append(
+                    VATSummary(
+                        vat_rate=Decimal("0"),
+                        taxable_base=Decimal(inv[net_key]),
+                        vat_amount=Decimal("0"),
+                        vat_exemption_code=code,
                     )
                 )
 
@@ -164,7 +195,9 @@ class FA2Parser(BaseDocumentParser):
                     unit_of_measure=row.get("unit", "szt"),
                     unit_price=Decimal(row.get("unit_price_net", "0")),
                     total_price=Decimal(row.get("line_total_net", "0")),
-                    vat_rate=Decimal(row.get("vat_rate", "23")),
+                    vat_rate=Decimal(
+                        "0" if row.get("vat_exemption_code") else row.get("vat_rate", "23")
+                    ),
                     vat_exemption_code=row.get("vat_exemption_code") or None,
                     currency=inv.get("currency", "PLN"),
                 )

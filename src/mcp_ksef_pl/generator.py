@@ -31,13 +31,14 @@ share the same helpers (_adres_block, _adnotacje, _*_wiersz_lines):
 
 import datetime as _dt
 from decimal import ROUND_HALF_UP, Decimal
+from typing import NamedTuple
 
 from mcp_einvoicing_core import (
     BaseDocumentGenerator,
     DocumentGenerationError,
     format_amount,
 )
-from mcp_einvoicing_core.en16931 import EN16931LineItem, EN16931Tax
+from mcp_einvoicing_core.en16931 import EN16931LineItem
 from mcp_einvoicing_core.xml_utils import format_quantity, sanitize_xml_text
 from mcp_einvoicing_core.xml_utils import xml_escape as _raw_xml_escape
 
@@ -53,24 +54,60 @@ from .models import (
 
 _NS = "http://crd.gov.pl/wzor/2023/06/29/12648/"
 _NS3 = "http://crd.gov.pl/wzor/2025/06/25/13775/"
-_SYSTEM_INFO = "mcp-ksef-pl/0.11.3"
+_SYSTEM_INFO = "mcp-ksef-pl/0.12.0"
 
-# Mapping from VAT rate (Decimal) to FA(2) P_13_x / P_14_x field index
-_VAT_RATE_FIELD: dict[str, int] = {
-    "23": 1,
-    "8": 2,
-    "5": 3,
-    "0": 4,
+
+class _VatBand(NamedTuple):
+    """Where a VAT category goes: P_13_x total, P_14_x tax total, P_12 rate codes."""
+
+    net_field: str
+    vat_field: str | None
+    fa2_code: str
+    fa3_code: str
+
+
+# In the order of the FA schemas, which is the same in FA(2) and FA(3). P_13_4 (taxi
+# flat rate), P_13_5 (OSS, division XII chapter 6a) and P_13_11 (margin scheme) have no
+# EN 16931 category and are not supported.
+_VAT_STANDARD: dict[Decimal, _VatBand] = {
+    Decimal("23"): _VatBand("P_13_1", "P_14_1", "23", "23"),
+    Decimal("8"): _VatBand("P_13_2", "P_14_2", "8", "8"),
+    Decimal("5"): _VatBand("P_13_3", "P_14_3", "5", "5"),
 }
-_EXEMPT_FIELD = 5  # P_13_5: exempt (zwolnienie z VAT)
+_VAT_ZERO_DOMESTIC = _VatBand("P_13_6_1", None, "0", "0 KR")
+_VAT_ZERO_INTRA_EU = _VatBand("P_13_6_2", None, "0", "0 WDT")
+_VAT_ZERO_EXPORT = _VatBand("P_13_6_3", None, "0", "0 EX")
+_VAT_EXEMPT = _VatBand("P_13_7", None, "zw", "zw")
+_VAT_OUTSIDE_SCOPE = _VatBand("P_13_8", None, "np", "np I")
+_VAT_EU_SERVICES = _VatBand("P_13_9", None, "np", "np II")
+_VAT_REVERSE_CHARGE = _VatBand("P_13_10", None, "oo", "oo")
+
+_VAT_BANDS: tuple[_VatBand, ...] = (
+    *_VAT_STANDARD.values(),
+    _VAT_ZERO_DOMESTIC,
+    _VAT_ZERO_INTRA_EU,
+    _VAT_ZERO_EXPORT,
+    _VAT_EXEMPT,
+    _VAT_OUTSIDE_SCOPE,
+    _VAT_EU_SERVICES,
+    _VAT_REVERSE_CHARGE,
+)
+
+# UNCL5305 categories without Polish VAT; AE depends on the buyer, see _vat_band
+_VAT_UNTAXED: dict[str, _VatBand] = {
+    "Z": _VAT_ZERO_DOMESTIC,
+    "K": _VAT_ZERO_INTRA_EU,
+    "G": _VAT_ZERO_EXPORT,
+    "E": _VAT_EXEMPT,
+    "O": _VAT_OUTSIDE_SCOPE,
+}
+
+_EXEMPTION_FIELD = {"act": "P_19A", "directive": "P_19B", "other": "P_19C"}
 
 # fractionDigits of the line field types, identical in the FA(2) and FA(3) XSDs
 _QUANTITY_DECIMALS = 6  # TIlosci (P_8B)
 _UNIT_PRICE_DECIMALS = 8  # TKwotowy2 (P_9A)
 _DISCOUNT_DECIMALS = 8  # TKwotowy2 (P_10)
-
-# UNCL5305 category to KSeF exemption code
-_KSEF_EXEMPTION: dict[str, str] = {"AE": "OO", "O": "NP", "E": "ZW"}
 
 
 def _d(value: Decimal) -> str:
@@ -142,6 +179,26 @@ def _line_discount(line: EN16931LineItem) -> str | None:
     )
 
 
+def _refuse_document_allowances(invoice: KSeFInvoice) -> None:
+    """Refuse document-level allowances (BG-20) and charges (BG-21).
+
+    They are part of the VAT base, so P_13_x and P_15 already include them. The
+    only document-level counterpart in the FA schemas, <Rozliczenie>, adjusts
+    the amount due after P_15 and would count them twice.
+    """
+    items = [item for item in invoice.allowances_charges if item.amount]
+    if invoice.allowances_total or any(not item.is_charge for item in items):
+        raise DocumentGenerationError(
+            "the KSeF schema has no field for a document-level allowance; spread it over the "
+            "lines as line_allowances and reduce each line_net_amount."
+        )
+    if invoice.charges_total or any(item.is_charge for item in items):
+        raise DocumentGenerationError(
+            "the KSeF schema has no field for a document-level charge; "
+            "invoice it as a separate line."
+        )
+
+
 def _escape(text: str) -> str:
     """xml_escape() with the KSeF discouraged-character policy applied first (PL-DISC-1).
 
@@ -155,9 +212,40 @@ def _escape(text: str) -> str:
     return _raw_xml_escape(sanitize_xml_text(text))
 
 
-def _ksef_exempt_code(category: str) -> str | None:
-    """Map UNCL5305 VAT category to KSeF-specific exemption code for P_12_XII."""
-    return _KSEF_EXEMPTION.get(category.upper())
+def _vat_band(category: str, rate: Decimal, buyer: KSeFParty) -> _VatBand:
+    """Map a UNCL5305 VAT category and rate to the matching FA fields and codes.
+
+    Reverse charge (AE) covers two cases that the schemas keep apart: a domestic
+    one ("oo"), and services supplied to a taxable person in another EU country
+    (art. 100(1)(4) of the VAT act, "np II"). The buyer identifier decides.
+    """
+    category = category.upper()
+    if category == "S":
+        if rate not in _VAT_STANDARD:
+            raise DocumentGenerationError(
+                f"Unknown standard-category VAT rate {rate} (category 'S'); expected 23, 8 or 5. "
+                "Use category Z, K or G for a 0% rate."
+            )
+        return _VAT_STANDARD[rate]
+    if category != "AE" and category not in _VAT_UNTAXED:
+        raise DocumentGenerationError(
+            f"VAT category {category!r} is not supported; expected S, Z, K, G, E, O or AE."
+        )
+    if rate:
+        raise DocumentGenerationError(
+            f"VAT category {category!r} has rate {rate}, but it must be 0."
+        )
+    if category != "AE":
+        return _VAT_UNTAXED[category]
+    eu_country = (buyer.eu_vat_country or "").upper()
+    if buyer.nip or eu_country == "PL":
+        return _VAT_REVERSE_CHARGE
+    if eu_country and buyer.eu_vat_id:
+        return _VAT_EU_SERVICES
+    raise DocumentGenerationError(
+        "reverse charge (VAT category AE) needs a buyer NIP (domestic) or EU VAT number "
+        "(services to another EU country); use category O for a buyer outside the EU."
+    )
 
 
 def _party_block(party: KSeFParty, tag: str) -> str:
@@ -190,41 +278,30 @@ def _party_block(party: KSeFParty, tag: str) -> str:
     )
 
 
-def _vat_summary_fields(summaries: list[EN16931Tax]) -> str:
-    """Render P_13_x / P_14_x / P_15 fields from VAT summary list."""
-    fields: dict[str, str] = {}
-    total_gross = Decimal("0")
-
-    for s in summaries:
-        rate_str = str(int(s.rate)) if s.rate == int(s.rate) else str(s.rate)
-        idx = _VAT_RATE_FIELD.get(rate_str)
-        category = s.category.upper()
-
-        if idx is not None and category in ("S", "Z"):
-            # Standard rate band: use the rate-based field index
-            fields[f"P_13_{idx}"] = _d(s.taxable_amount)
-            if s.tax_amount > 0:
-                fields[f"P_14_{idx}"] = _d(s.tax_amount)
-            total_gross += s.taxable_amount + s.tax_amount
-        elif category == "AE":
-            fields["P_13_6_1"] = _d(s.taxable_amount)
-            total_gross += s.taxable_amount
-        elif category == "O":
-            fields["P_13_7"] = _d(s.taxable_amount)
-            total_gross += s.taxable_amount
-        elif category == "E":
-            # ZW (zwolnienie) and exempt categories
-            fields["P_13_5"] = _d(s.taxable_amount)
-            total_gross += s.taxable_amount
-        else:
+def _vat_fields(invoice: KSeFInvoice) -> str:
+    """Render the P_13_x / P_14_x totals in schema order, followed by P_15."""
+    totals: dict[_VatBand, tuple[Decimal, Decimal]] = {}
+    for tax in invoice.tax_lines:
+        band = _vat_band(tax.category, tax.rate, invoice.buyer)
+        if band.vat_field is None and tax.tax_amount:
             raise DocumentGenerationError(
-                f"Unknown standard-category VAT rate {rate_str!r} (category {category!r}); "
-                "expected one of 23, 8, 5, 0."
+                f"VAT category {tax.category.upper()!r} has a tax amount of {tax.tax_amount}, "
+                "but it must be 0."
             )
+        net, vat = totals.get(band, (Decimal("0"), Decimal("0")))
+        totals[band] = (net + tax.taxable_amount, vat + tax.tax_amount)
 
-    fields["P_15"] = _d(total_gross)
-
-    return "\n".join(f"<{k}>{v}</{k}>" for k, v in fields.items())
+    fields: list[str] = []
+    for band in _VAT_BANDS:
+        if band not in totals:
+            continue
+        net, vat = totals[band]
+        fields.append(f"<{band.net_field}>{_d(net)}</{band.net_field}>")
+        if band.vat_field:
+            fields.append(f"<{band.vat_field}>{_d(vat)}</{band.vat_field}>")
+    gross = sum((net + vat for net, vat in totals.values()), Decimal("0"))
+    fields.append(f"<P_15>{_d(gross)}</P_15>")
+    return "\n".join(fields)
 
 
 def _fa2_platnosc_block(invoice: KSeFInvoice) -> str:
@@ -282,8 +359,9 @@ class FA2Generator(BaseDocumentGenerator[KSeFInvoice]):
 
     async def generate(self, invoice: KSeFInvoice) -> str:
         try:
+            _refuse_document_allowances(invoice)
             now_utc = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            vat_fields = _vat_summary_fields(invoice.tax_lines or [])
+            vat_fields = _vat_fields(invoice)
             platnosc = _fa2_platnosc_block(invoice)
 
             parts: list[str] = [
@@ -303,14 +381,13 @@ class FA2Generator(BaseDocumentGenerator[KSeFInvoice]):
                 f"    <P_1>{_escape(str(invoice.invoice_date))}</P_1>",
                 f"    <P_2>{_escape(invoice.invoice_number)}</P_2>",
             ]
-            if vat_fields:
-                for vl in vat_fields.splitlines():
-                    parts.append(f"    {vl}")
-            for al in _adnotacje().splitlines():
+            for vl in vat_fields.splitlines():
+                parts.append(f"    {vl}")
+            for al in _adnotacje(invoice).splitlines():
                 parts.append(f"    {al}")
             parts.append("    <RodzajFaktury>VAT</RodzajFaktury>")
             if invoice.line_items:
-                for wl in _wiersz_lines(invoice).splitlines():
+                for wl in _wiersz_lines(invoice, fa3=False).splitlines():
                     parts.append(f"    {wl}")
             if platnosc:
                 for pl in platnosc.splitlines():
@@ -418,65 +495,45 @@ def _fa3_buyer_block(buyer: KSeFParty) -> str:
     return "\n".join(lines)
 
 
-def _fa3_vat_fields(summaries: list[EN16931Tax]) -> tuple[str, str]:
-    """Return (vat_lines_xml, p15_xml) from the VAT summary list.
+def _zwolnienie(invoice: KSeFInvoice, categories: set[str]) -> str:
+    """Return the content of <Zwolnienie>: the legal basis of an exemption, or P_19N."""
+    if "E" not in categories:
+        return "    <P_19N>1</P_19N>\n"
+    reasons = dict.fromkeys(
+        tax.exemption_reason.strip()
+        for tax in invoice.tax_lines
+        if tax.category.upper() == "E" and tax.exemption_reason and tax.exemption_reason.strip()
+    )
+    if not reasons:
+        raise DocumentGenerationError(
+            "exempt sales (VAT category E) need the legal basis of the exemption in "
+            "exemption_reason of the matching tax line."
+        )
+    field = _EXEMPTION_FIELD[invoice.exemption_legal_basis]
+    return f"    <P_19>1</P_19>\n    <{field}>{_escape('; '.join(reasons))}</{field}>\n"
 
-    The XSD groups (P_13_x, P_14_x) into optional inner sequences per rate band.
-    Only bands with actual amounts are emitted.  P_15 (total gross) is always
-    required.
+
+def _adnotacje(invoice: KSeFInvoice) -> str:
+    """Return the mandatory <Adnotacje> block.
+
+    P_18 is 1 when the buyer accounts for the VAT (category AE), and <Zwolnienie>
+    names the legal basis of exempt sales (category E). The other annotations
+    default to 'not applicable':
+      P_16, P_17, P_18A, P_23 → 2 (not applicable for this invoice)
+      NoweSrodkiTransp.       → P_22N=1 (no new means of transport)
+      PMarzy                  → P_PMarzyN=1 (no margin scheme)
     """
-    band_lines: list[str] = []
-    total_gross = Decimal("0")
-
-    for s in summaries:
-        rate_str = str(int(s.rate)) if s.rate == int(s.rate) else str(s.rate)
-        idx = _VAT_RATE_FIELD.get(rate_str)
-        category = s.category.upper()
-
-        if idx is not None and category in ("S", "Z"):
-            # Standard rate band
-            band_lines.append(f"<P_13_{idx}>{_d(s.taxable_amount)}</P_13_{idx}>")
-            if s.tax_amount > 0:
-                band_lines.append(f"<P_14_{idx}>{_d(s.tax_amount)}</P_14_{idx}>")
-            total_gross += s.taxable_amount + s.tax_amount
-        elif category == "AE":
-            band_lines.append(f"<P_13_6_1>{_d(s.taxable_amount)}</P_13_6_1>")
-            total_gross += s.taxable_amount
-        elif category == "O":
-            band_lines.append(f"<P_13_7>{_d(s.taxable_amount)}</P_13_7>")
-            total_gross += s.taxable_amount
-        elif category == "E":
-            # ZW (zwolnienie) and any exempt category
-            band_lines.append(f"<P_13_5>{_d(s.taxable_amount)}</P_13_5>")
-            total_gross += s.taxable_amount
-        else:
-            raise DocumentGenerationError(
-                f"Unknown standard-category VAT rate {rate_str!r} (category {category!r}); "
-                "expected one of 23, 8, 5, 0."
-            )
-
-    vat_xml = "\n".join(band_lines)
-    p15_xml = f"<P_15>{_d(total_gross)}</P_15>"
-    return vat_xml, p15_xml
-
-
-def _adnotacje() -> str:
-    """Return the mandatory <Adnotacje> block for a standard VAT invoice.
-
-    All annotations default to 'not applicable' (2 / N values):
-      P_16–P_18A, P_23  → 2 (not applicable for this invoice)
-      Zwolnienie         → P_19N=1 (no VAT exemption)
-      NoweSrodkiTransp.  → P_22N=1 (no new means of transport)
-      PMarzy             → P_PMarzyN=1 (no margin scheme)
-    """
+    categories = {tax.category.upper() for tax in invoice.tax_lines}
+    categories |= {line.tax_category.upper() for line in invoice.line_items}
+    p_18 = "1" if "AE" in categories else "2"
     return (
         "<Adnotacje>\n"
         "  <P_16>2</P_16>\n"
         "  <P_17>2</P_17>\n"
-        "  <P_18>2</P_18>\n"
+        f"  <P_18>{p_18}</P_18>\n"
         "  <P_18A>2</P_18A>\n"
         "  <Zwolnienie>\n"
-        "    <P_19N>1</P_19N>\n"
+        f"{_zwolnienie(invoice, categories)}"
         "  </Zwolnienie>\n"
         "  <NoweSrodkiTransportu>\n"
         "    <P_22N>1</P_22N>\n"
@@ -489,14 +546,12 @@ def _adnotacje() -> str:
     )
 
 
-def _wiersz_lines(invoice: KSeFInvoice) -> str:
+def _wiersz_lines(invoice: KSeFInvoice, *, fa3: bool) -> str:
     """Return repeated <FaWiersz> elements (no wrapper in FA(3))."""
     rows: list[str] = []
     for line in invoice.line_items:
-        rate_str = (
-            str(int(line.tax_rate)) if line.tax_rate == int(line.tax_rate) else str(line.tax_rate)
-        )
-        exempt_code = _ksef_exempt_code(line.tax_category)
+        band = _vat_band(line.tax_category, line.tax_rate, invoice.buyer)
+        rate_code = band.fa3_code if fa3 else band.fa2_code
         quantity = _line_decimal(
             line.quantity,
             _QUANTITY_DECIMALS,
@@ -518,10 +573,8 @@ def _wiersz_lines(invoice: KSeFInvoice) -> str:
             row_lines.append(f"  <P_10>{discount}</P_10>")
         row_lines += [
             f"  <P_11>{_d(line.line_net_amount)}</P_11>",
-            f"  <P_12>{_escape(rate_str)}</P_12>",
+            f"  <P_12>{rate_code}</P_12>",
         ]
-        if exempt_code:
-            row_lines.append(f"  <P_12_XII>{_escape(exempt_code)}</P_12_XII>")
         row_lines.append("</FaWiersz>")
         rows.append("\n".join(row_lines))
     return "\n".join(rows)
@@ -711,8 +764,9 @@ class FA3Generator(BaseDocumentGenerator[KSeFInvoice]):
             )
 
         try:
+            _refuse_document_allowances(invoice)
             now_utc = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            vat_xml, p15_xml = _fa3_vat_fields(invoice.tax_lines or [])
+            vat_fields = _vat_fields(invoice)
             platnosc = _fa3_platnosc_block(
                 invoice,
                 ipksef=opts.ipksef,
@@ -751,16 +805,12 @@ class FA3Generator(BaseDocumentGenerator[KSeFInvoice]):
                 f"    <P_2>{_escape(invoice.invoice_number)}</P_2>",
             ]
 
-            # VAT rate bands (only non-zero bands are emitted)
-            if vat_xml:
-                for vl in vat_xml.splitlines():
-                    parts.append(f"    {vl}")
+            # VAT totals of the categories in use, then the mandatory total gross
+            for vl in vat_fields.splitlines():
+                parts.append(f"    {vl}")
 
-            # Total gross (mandatory)
-            parts.append(f"    {p15_xml}")
-
-            # Adnotacje (mandatory, all defaults)
-            for al in _adnotacje().splitlines():
+            # Adnotacje (mandatory)
+            for al in _adnotacje(invoice).splitlines():
                 parts.append(f"    {al}")
 
             # RodzajFaktury (mandatory)
@@ -773,7 +823,7 @@ class FA3Generator(BaseDocumentGenerator[KSeFInvoice]):
 
             # Invoice lines (direct FaWiersz children, no wrapper)
             if invoice.line_items:
-                for wl in _wiersz_lines(invoice).splitlines():
+                for wl in _wiersz_lines(invoice, fa3=True).splitlines():
                     parts.append(f"    {wl}")
 
             # Payment block (optional)

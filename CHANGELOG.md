@@ -11,6 +11,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.12.0] - 2026-12-31
+
+### Fixed
+- FA(2) and FA(3) invoices with a VAT category other than 23, 8 or 5% did not pass the official schema and reported the sales in the wrong total. They are now written as the schemas define them:
+  - `Z`, 0% domestic: `P_13_6_1`, rate code `0 KR` (`0` in FA(2)). It was written to the taxi flat-rate total.
+  - `K`, 0% intra-EU supply, and `G`, 0% export: `P_13_6_2` and `P_13_6_3`, rate codes `0 WDT` and `0 EX`. Both were refused.
+  - `E`, exempt: `P_13_7`, rate code `zw`, with the legal basis in `P_19A`, `P_19B` or `P_19C`. It was written to the OSS total.
+  - `O`, outside the scope of Polish VAT: `P_13_8`, rate code `np I`. It was written to the exempt total.
+  - `AE`, reverse charge: `P_13_10` with rate code `oo` when the buyer has a NIP, or `P_13_9` with `np II` (services to a taxable person in another EU country) when the buyer has an EU VAT number instead. `P_18` is now 1. It was written to the 0% total, with `P_18` saying no reverse charge.
+- VAT totals are written in schema order, whatever the order of `tax_lines`, and tax lines with the same rate are added up.
+- The VAT amount of a correction with a negative tax amount is written. It was left out.
+- `parse_fa2_invoice` reads the totals of these categories from the right fields. `net_0` and `net_exempt` were read from the taxi and OSS totals, and `vat_exemption_code` from the OSS rate.
+
+### Added
+- `exemption_legal_basis` on the invoice: `act` (default), `directive` or `other`, the kind of legal basis given in `exemption_reason`.
+- `parse_fa2_invoice` returns `net_0_wdt`, `net_0_export`, `net_outside_scope`, `net_eu_services`, `net_reverse_charge`, `net_taxi`, `vat_taxi`, `net_oss` and `vat_oss`.
+
+### Removed
+- `vat_0` in the result of `parse_fa2_invoice`. It held the taxi flat-rate tax, now `vat_taxi`.
+
+### Changed
+- `generate_fa2_invoice` and `generate_fa3_invoice` refuse exempt sales without `exemption_reason`, a reverse charge without a buyer NIP or EU VAT number, category `S` with a 0% rate, and a rate or tax amount on a category that has none.
+- `generate_fa2_invoice` and `generate_fa3_invoice` refuse document-level allowances and charges (`allowances_charges`, `allowances_total`, `charges_total`). They were ignored, so the invoice lines did not add up to the VAT base and the reason was not shown. The schemas have no field for them: `Rozliczenie` adjusts the amount due after `P_15`, while these amounts are already part of the VAT base. Spread an allowance over the lines as `line_allowances`, and invoice a charge as a separate line.
+
+---
+
 ## [0.11.3] - 2026-12-30
 
 ### Fixed

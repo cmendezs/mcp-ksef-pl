@@ -41,6 +41,13 @@ mcp-publisher publish
 
 ## Changelog
 
+### [0.12.0] - 2026-12-31
+
+- FA(2) and FA(3) invoices with 0%, exempt, out-of-scope and reverse-charge sales follow the official schema: right total, rate code and annotation. They were schema-invalid before, and 0% intra-EU and export sales were refused.
+- New invoice field `exemption_legal_basis`; exempt sales need `exemption_reason`.
+- `parse_fa2_invoice` reads the same categories back; `vat_0` is replaced by `vat_taxi`.
+- FA(2) and FA(3) generation refuses document-level allowances and charges, which were ignored before: the schemas have no field for them. The error says how to put them on the lines instead.
+
 ### [0.11.3] - 2026-12-30
 
 - FA(2) and FA(3) lines write the total of the line allowances to `P_10`; they were ignored before. Line charges are refused, because the schemas have no line field for them.
