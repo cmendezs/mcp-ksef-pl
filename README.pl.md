@@ -328,6 +328,7 @@ Współpraca jest mile widziana — zobacz [CONTRIBUTING.md](CONTRIBUTING.md) po
 | 🇲🇽 Meksyk | [mcp-cfdi-mx](https://github.com/cmendezs/mcp-cfdi-mx) |
 | 🇵🇱 Polska | [mcp-ksef-pl](https://github.com/cmendezs/mcp-ksef-pl) |
 | 🇸🇬 Singapur | [mcp-invoicenow-sg](https://github.com/cmendezs/mcp-invoicenow-sg) |
+| 🇸🇰 Słowacja | [mcp-elektronicka-faktura-sk](https://github.com/cmendezs/mcp-elektronicka-faktura-sk) |
 | 🇪🇸 Hiszpania | [mcp-facturacion-electronica-es](https://github.com/cmendezs/mcp-facturacion-electronica-es) |
 | 🇦🇪 Zjednoczone Emiraty Arabskie | [mcp-einvoicing-ae](https://github.com/cmendezs/mcp-einvoicing-ae) |
 
