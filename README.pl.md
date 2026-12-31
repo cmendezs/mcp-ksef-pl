@@ -320,12 +320,14 @@ Współpraca jest mile widziana — zobacz [CONTRIBUTING.md](CONTRIBUTING.md) po
 | 🌍 Globalny | [mcp-einvoicing-core](https://github.com/cmendezs/mcp-einvoicing-core) |
 | 🇧🇪 Belgia | [mcp-einvoicing-be](https://github.com/cmendezs/mcp-einvoicing-be) |
 | 🇧🇷 Brazylia | [mcp-nfe-br](https://github.com/cmendezs/mcp-nfe-br) |
+| 🇭🇷 Chorwacja | [mcp-eracun-hr](https://github.com/cmendezs/mcp-eracun-hr) |
 | 🇫🇷 Francja | [mcp-facture-electronique-fr](https://github.com/cmendezs/mcp-facture-electronique-fr) |
 | 🇩🇪 Niemcy | [mcp-einvoicing-de](https://github.com/cmendezs/mcp-einvoicing-de) |
 | 🇬🇷 Grecja | [mcp-mydata-gr](https://github.com/cmendezs/mcp-mydata-gr) |
 | 🇮🇳 Indie | [mcp-einvoicing-in](https://github.com/cmendezs/mcp-einvoicing-in) |
 | 🇮🇹 Włochy | [mcp-fattura-elettronica-it](https://github.com/cmendezs/mcp-fattura-elettronica-it) |
 | 🇲🇽 Meksyk | [mcp-cfdi-mx](https://github.com/cmendezs/mcp-cfdi-mx) |
+| 🇴🇲 Oman | [mcp-fawtara-om](https://github.com/cmendezs/mcp-fawtara-om) |
 | 🇵🇱 Polska | [mcp-ksef-pl](https://github.com/cmendezs/mcp-ksef-pl) |
 | 🇷🇴 Rumunia | [mcp-efactura-ro](https://github.com/cmendezs/mcp-efactura-ro) |
 | 🇸🇦 Arabia Saudyjska | [mcp-zatca-sa](https://github.com/cmendezs/mcp-zatca-sa) |
