@@ -1,14 +1,13 @@
 """Peppol BIS Billing 3.0 / EN 16931 UBL 2.1 invoice generator for Poland.
 
-Delegates to core EN16931UBLSerializer for the full EN 16931 field set,
-including <cbc:ProfileID> emission from EN16931Invoice.business_process
-(core v1.15.0, PL-PEP-1) — no local override needed.
+Uses KSeFPeppolUBLSerializer, which resolves the VAT number of a party from its
+vat_id, nip or EU VAT fields.
 """
 
 from mcp_einvoicing_core import BaseDocumentGenerator, DocumentGenerationError
-from mcp_einvoicing_core.wire_formats import EN16931UBLSerializer
 
 from mcp_ksef_pl.models import KSeFInvoice
+from mcp_ksef_pl.peppol.serializer import KSeFPeppolUBLSerializer
 
 _PEPPOL_BIS3_CUSTOMIZATION_ID = (
     "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0"
@@ -26,10 +25,20 @@ class PeppolUBLGenerator(BaseDocumentGenerator[KSeFInvoice]):
         return "PL"
 
     async def generate(self, invoice: KSeFInvoice) -> str:
+        for role, party in (("seller", invoice.seller), ("buyer", invoice.buyer)):
+            if party.address is None:
+                raise DocumentGenerationError(
+                    f"Peppol UBL generation failed: the {role} needs a postal address "
+                    "with its country code."
+                )
         try:
-            invoice.profile = _PEPPOL_BIS3_CUSTOMIZATION_ID
-            invoice.business_process = _PEPPOL_BIS3_PROFILE_ID
-            return EN16931UBLSerializer().serialize(invoice).decode("utf-8")
+            prepared = invoice.model_copy(
+                update={
+                    "profile": _PEPPOL_BIS3_CUSTOMIZATION_ID,
+                    "business_process": _PEPPOL_BIS3_PROFILE_ID,
+                }
+            )
+            return KSeFPeppolUBLSerializer().serialize(prepared).decode("utf-8")
         except DocumentGenerationError:
             raise
         except Exception as exc:

@@ -15,7 +15,7 @@ class KSeFEnvironment(StrEnum):
 # The v1 domain (ksef.mf.gov.pl/api) and the demo environment are not part of v2.
 _BASE_URL_ENDPOINT = EndpointSet(
     production="https://api.ksef.mf.gov.pl/v2",
-    sandbox="https://api.ksef-test.mf.gov.pl/v2",
+    sandbox="https://api-test.ksef.mf.gov.pl/v2",
 )
 
 # KSeFEnvironment.TEST maps to core's SANDBOX; KSeF has no separate "sandbox" name.

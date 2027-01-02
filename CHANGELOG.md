@@ -11,6 +11,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.12.2] - 2027-01-02
+
+Fixes for faults that produced wrong invoices or reported a document as valid.
+**This release contains breaking changes**, listed first.
+
+### Breaking changes
+- `search_ksef_invoices` returns an object (`invoices`, `has_more`, `is_truncated`, `next_page_offset`) instead of a list.
+- Input that used to give an XML is now refused: lines without `tax_lines`; amounts that contradict each other; `prepaid_amount`, `rounding_amount` or an `amount_due` that differs from the total; `rodzaj_faktury` `ZAL`, `ROZ`, `KOR_ZAL` and `KOR_ROZ`; a correction reference without `rodzaj_faktury='KOR'`; type codes that are not an ordinary invoice or a correction; a taxed foreign currency invoice without the VAT in PLN; more than 10,000 lines.
+- `split_payment` must be set (`true` or `false`) for a taxed invoice above PLN 15,000 or in a foreign currency.
+- `KSeFPodmiot3.role_code` has no default, and exactly one identifier is required. `KSeFPodmiotUpowazniony` requires `address` and `role_code`.
+- `validate_fa2_invoice` and `validate_fa3_invoice` return `valid: false` when the XML cannot be parsed or the schema check cannot run, and when `P_15` of a VAT invoice differs from the VAT totals by more than 1.00.
+- `parse_fa2_invoice` refuses a document that is not FA(2).
+- `generate_peppol_invoice` requires a postal address for seller and buyer.
+- Requires `mcp-einvoicing-core>=1.46.1`.
+
+### Added
+- `parse_fa3_invoice`.
+- Invoice fields `cash_accounting`, `self_billing`, `split_payment`, `triangular_simplified`; options `buyer_jst`, `buyer_vat_group`.
+- `delivery_date` is written as `P_6`, the billing period as `OkresFa`, the VAT in PLN as `P_14_xW` (one taxed rate).
+- Third parties can carry `IDWew`, an EU VAT number, another identifier or `BrakID`, and a free role description.
+
+### Fixed
+- The test environment address is `https://api-test.ksef.mf.gov.pl/v2`, as in the KSeF OpenAPI file.
+- A buyer given by `vat_id` was written as having no tax identifier.
+- City, postcode and the second address line were dropped from every address.
+- A credit note was written as an ordinary sale.
+- Without tax lines the total `P_15` was written as 0.00.
+- The search returned only the first 10 invoices. It now reads up to 2000 per call.
+- The validators accepted unreadable XML and rejected correct XML with a namespace prefix. `validate_fa3_invoice` now also refuses a non UTF-8 prolog, processing instructions and discouraged characters.
+- Self-billing, split payment and cash accounting were always declared as not applicable.
+- The third party role descriptions were wrong, and the authorised party option never gave valid XML.
+- The Peppol invoice dropped the EU VAT number of the buyer and changed the input object.
+- The parser returned empty values for the creation date, the note, the second address line and the GLN, and failed for a buyer without a NIP.
+
+---
+
 ## [0.12.1] - 2026-12-31
 
 ### Security

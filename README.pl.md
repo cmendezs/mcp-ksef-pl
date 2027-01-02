@@ -9,7 +9,7 @@
 [![Python](https://img.shields.io/pypi/pyversions/mcp-ksef-pl.svg)](https://pypi.org/project/mcp-ksef-pl/)
 [![mcp-ksef-pl MCP server](https://glama.ai/mcp/servers/cmendezs/mcp-ksef-pl/badges/score.svg)](https://glama.ai/mcp/servers/cmendezs/mcp-ksef-pl)
 
-Serwer MCP w Pythonie udostępniający narzędzia do polskiej **faktury elektronicznej** zgodnej z **KSeF (FA(2))** i **Peppol BIS Billing 3.0 / EN 16931**. Umożliwia agentom AI (Claude, IDE) generowanie, walidację i przesyłanie faktur do Krajowego Systemu e-Faktur (KSeF), a także weryfikację identyfikatorów podatkowych NIP i REGON.
+Serwer MCP w Pythonie udostępniający narzędzia do polskiej **faktury elektronicznej** zgodnej z **KSeF (FA(3) i FA(2))** i **Peppol BIS Billing 3.0 / EN 16931**. Umożliwia agentom AI (Claude, IDE) generowanie, walidację i przesyłanie faktur do Krajowego Systemu e-Faktur (KSeF), a także weryfikację identyfikatorów podatkowych NIP i REGON.
 
 ---
 
@@ -137,13 +137,22 @@ Kiro obsługuje serwery MCP przez dedykowany plik konfiguracyjny:
 | `generate_fa3_invoice` | Generuje fakturę XML FA(3) zgodną z KSeF (wymagany format dla API v2) |
 | `generate_fa2_invoice` | Generuje fakturę XML FA(2) zgodną z KSeF (format archiwalny, tylko do odczytu) |
 | `validate_fa3_invoice` | Waliduje XML FA(3): walidacja XSD i reguły biznesowe specyficzne dla FA(3) |
-| `validate_fa2_invoice` | Waliduje XML FA(2): walidacja XSD (jeśli schemat dostępny) i reguły biznesowe |
+| `validate_fa2_invoice` | Waliduje XML FA(2): walidacja XSD i reguły biznesowe |
 | `parse_fa2_invoice` | Parsuje XML FA(2) do słownika strukturalnego |
+| `parse_fa3_invoice` | Parsuje XML FA(3) do słownika strukturalnego (nagłówek, strony, sumy, wiersze) |
 
 Oficjalne schematy FA(2) i FA(3) są dołączone do pakietu (`src/mcp_ksef_pl/schemas/`)
 i ładowane automatycznie przez `importlib.resources` — nie jest wymagane ręczne pobieranie
 ani konfiguracja. `validate_fa2_invoice` i `validate_fa3_invoice` od razu wykonują pełną
 walidację XSD dla każdej instalacji.
+
+**Ograniczenia generowania FA.** Dane, których nie można wiernie zapisać, są odrzucane:
+faktury zaliczkowe i rozliczeniowe, kwoty przedpłat i zaokrągleń, rabaty i opłaty na poziomie
+dokumentu, opłaty w wierszach oraz opodatkowane faktury w walucie obcej bez podatku w PLN
+(obsługiwana jest jedna stawka). Pole `split_payment` trzeba ustawić dla opodatkowanej faktury
+powyżej 15 000 PLN lub w walucie obcej. Opisy i kody towarów, BIC, warunki płatności i numery
+zamówień nie są zapisywane, a forma płatności to zawsze przelew. Tryb offline, kody QR,
+pobieranie UPO i pobieranie faktur nie są obsługiwane.
 
 ### Cykl życia w KSeF
 
@@ -151,7 +160,7 @@ walidację XSD dla każdej instalacji.
 |-----------|------|
 | `submit_invoice_to_ksef` | Przesyła fakturę FA(3) do platformy KSeF i zwraca numer referencyjny |
 | `get_ksef_invoice_status` | Pobiera status przetwarzania faktury według numeru referencyjnego |
-| `search_ksef_invoices` | Wyszukuje faktury w KSeF według zakresu dat i kierunku (sprzedawca/nabywca) |
+| `search_ksef_invoices` | Wyszukuje faktury w KSeF według zakresu dat i kierunku (sprzedawca/nabywca), do 2000 na wywołanie, i informuje, gdy jest ich więcej |
 
 ### Administracja KSeF
 
@@ -223,12 +232,16 @@ KSeF API v2 wykorzystuje wieloetapowy przepływ challenge/redeem do wydania toke
 
 ### Przepływ krok po kroku
 
-1. **Rejestracja konta.** Zarejestruj się na portalu KSeF: https://ksef.mf.gov.pl/. Wybierz docelowe środowisko (test lub produkcja). Środowisko testowe: `https://ksef-test.mf.gov.pl/`.
+> **Uwaga:** część przykładowych żądań poniżej nie odpowiada API v2 (treść żądania, nazwa
+> dokumentu, typ zawartości). Należy stosować oficjalny opis uwierzytelniania wskazany w
+> sekcji z odnośnikami.
+
+1. **Rejestracja konta.** Zarejestruj się na portalu KSeF: https://ksef.mf.gov.pl/. Wybierz docelowe środowisko (test lub produkcja). Testowe API: `https://api-test.ksef.mf.gov.pl/v2`.
 
 2. **Pobranie wyzwania (challenge).** Wywołaj API KSeF, aby uzyskać kopertę XML z wyzwaniem:
 
    ```bash
-   curl -s https://ksef-test.mf.gov.pl/auth/challenge \
+   curl -s https://api-test.ksef.mf.gov.pl/v2/auth/challenge \
      -H "Accept: application/json" \
      -d '{"contextIdentifier": {"type": "onip", "identifier": "TWOJ_NIP"}}' \
      -H "Content-Type: application/json"
@@ -252,7 +265,7 @@ KSeF API v2 wykorzystuje wieloetapowy przepływ challenge/redeem do wydania toke
 4. **Przeslanie podpisanego wyzwania.** Wyslij podpisany XML, aby otrzymac referencje `authOperation`:
 
    ```bash
-   curl -s https://ksef-test.mf.gov.pl/auth/xades-signature \
+   curl -s https://api-test.ksef.mf.gov.pl/v2/auth/xades-signature \
      -H "Content-Type: application/octet-stream" \
      --data-binary @podpisane-wyzwanie.xml
    ```
@@ -260,7 +273,7 @@ KSeF API v2 wykorzystuje wieloetapowy przepływ challenge/redeem do wydania toke
 5. **Odbior AccessToken.** Wymien uwierzytelnioną operacje na AccessToken:
 
    ```bash
-   curl -s https://ksef-test.mf.gov.pl/auth/token/redeem \
+   curl -s https://api-test.ksef.mf.gov.pl/v2/auth/token/redeem \
      -H "Content-Type: application/json" \
      -H "Authorization: Bearer <referenceNumber-lub-token-authOperation-z-kroku-4>"
    ```

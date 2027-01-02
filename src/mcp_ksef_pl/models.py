@@ -107,6 +107,21 @@ class KSeFInvoice(EN16931Invoice):
         ),
     )
 
+    cash_accounting: bool = Field(False, description="Cash accounting method (P_16)")
+    self_billing: bool = Field(
+        False, description="Self-billed invoice (P_17); also set by invoice type 389"
+    )
+    split_payment: bool | None = Field(
+        None,
+        description=(
+            "Split payment annotation (P_18A). Must be set for a taxed invoice above "
+            "PLN 15,000 or in a foreign currency."
+        ),
+    )
+    triangular_simplified: bool = Field(
+        False, description="Simplified triangular supply by the second taxable person (P_23)"
+    )
+
     @model_validator(mode="after")
     def _require_tax_lines(self) -> KSeFInvoice:
         # FA(3) XSD: FaWiersz minOccurs=0; line-level VAT is optional for
@@ -186,29 +201,56 @@ class KSeFAttachment(BaseModel):
 
 
 class KSeFPodmiot3(BaseModel):
-    """Additional party on the invoice — FA(3) <Podmiot3>.
+    """Additional party on the invoice: FA(3) <Podmiot3>. Up to 100 entries per invoice.
 
-    Used when JST=1 (local-government sub-unit) or to identify a third party
-    (e.g. factoring recipient, secondary buyer). Up to 100 entries per invoice.
+    Give exactly one identifier (nip, id_wew, eu_vat_country with eu_vat_id,
+    other_id, or no_tax_id), and exactly one of role_code or role_description.
 
-    role_code: 1=nabywca(buyer), 2=zamawiający(ordering), 3=faktorant(factoring),
-               4=odbiorca(recipient), 5=inny(other).
+    role_code (TRolaPodmiotu3): 1=factor, 2=recipient (unit of the buyer),
+    3=original entity (taken over or transformed), 4=additional buyer,
+    5=issuer of the invoice for the seller, 6=payer, 7=local government unit
+    (issuer), 8=local government unit (recipient), 9=VAT group member (issuer),
+    10=VAT group member (recipient), 11=employee.
     """
 
     nip: str = Field("", description="Polish NIP (10 digits)")
+    id_wew: str | None = Field(None, description="Internal identifier with NIP (IDWew)")
+    eu_vat_country: str | None = Field(None, description="EU VAT country code")
+    eu_vat_id: str | None = Field(None, description="EU VAT number, without the country code")
+    other_country: str | None = Field(None, description="Country of another tax identifier")
+    other_id: str | None = Field(None, description="Tax identifier of another country (NrID)")
+    no_tax_id: bool = Field(False, description="The party has no tax identifier (BrakID)")
     name: str = Field(..., description="Entity name")
-    role_code: str = Field("5", description="Role code (1-5)")
-    role_description: str | None = Field(None, description="Free-text role description")
+    role_code: str | None = Field(
+        None, pattern=r"^([1-9]|1[01])$", description="Role code (1-11), see the class text"
+    )
+    role_description: str | None = Field(None, description="Role other than codes 1-11")
+
+    @model_validator(mode="after")
+    def _one_identifier_and_one_role(self) -> KSeFPodmiot3:
+        if bool(self.eu_vat_country) != bool(self.eu_vat_id):
+            raise ValueError("give both eu_vat_country and eu_vat_id, or neither.")
+        given = [self.nip, self.id_wew, self.eu_vat_id, self.other_id, self.no_tax_id]
+        if sum(bool(value) for value in given) != 1:
+            raise ValueError(
+                "give exactly one of nip, id_wew, eu_vat_id, other_id or no_tax_id=True."
+            )
+        if bool(self.role_code) == bool(self.role_description):
+            raise ValueError("give exactly one of role_code or role_description.")
+        return self
 
 
 class KSeFPodmiotUpowazniony(BaseModel):
-    """Authorised representative — FA(3) <PodmiotUpowazniony>.
-
-    Identifies an entity authorised to issue invoices on behalf of the seller.
-    """
+    """Authorised party: FA(3) <PodmiotUpowazniony>."""
 
     nip: str = Field(..., description="Polish NIP (10 digits)")
     name: str = Field(..., description="Entity name")
+    address: EN16931Address = Field(..., description="Postal address (mandatory)")
+    role_code: str = Field(
+        ...,
+        pattern=r"^[1-3]$",
+        description="1=enforcement authority, 2=court bailiff, 3=tax representative",
+    )
 
 
 class KSeFCorrectionRef(BaseModel):
@@ -279,9 +321,8 @@ class KSeFFA3Options(BaseModel):
     rodzaj_faktury: str = Field(
         "VAT",
         description=(
-            "Invoice type: VAT (standard), KOR (correction), ZAL (advance), "
-            "ROZ (settlement), UPR (simplified), KOR_ZAL (advance correction), "
-            "KOR_ROZ (settlement correction)"
+            "Invoice type: VAT (standard), UPR (simplified) or KOR (correction). "
+            "ZAL, ROZ, KOR_ZAL and KOR_ROZ are refused: their data is not supported yet."
         ),
     )
     correction: KSeFCorrectionRef | None = Field(
@@ -300,5 +341,13 @@ class KSeFFA3Options(BaseModel):
     )
     podmiot_upowazniony: KSeFPodmiotUpowazniony | None = Field(
         None,
-        description="Authorised representative (<PodmiotUpowazniony>)",
+        description="Enforcement authority, bailiff or tax representative (<PodmiotUpowazniony>)",
+    )
+
+    buyer_jst: bool = Field(
+        False,
+        description="The invoice concerns a local government sub-unit (JST=1); needs role 8",
+    )
+    buyer_vat_group: bool = Field(
+        False, description="The invoice concerns a VAT group member (GV=1); needs role 10"
     )

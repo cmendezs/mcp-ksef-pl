@@ -14,7 +14,7 @@ from mcp_ksef_pl.parser import FA2Parser
 from mcp_ksef_pl.validator import FA2Validator, FA3Validator
 
 _REASON = "art. 43 ust. 1 pkt 18 ustawy"
-_EU_BUYER = {"nip": None, "eu_vat_country": "DE", "eu_vat_id": "123456789"}
+_EU_BUYER = {"nip": None, "vat_id": None, "eu_vat_country": "DE", "eu_vat_id": "123456789"}
 
 
 def _tax(category: str, rate: str, net: str, vat: str = "0") -> EN16931Tax:
@@ -44,7 +44,9 @@ def _invoice(
         )
         for number, tax in enumerate(taxes, start=1)
     ]
+    gross = sum((tax.taxable_amount + tax.tax_amount for tax in taxes), Decimal("0"))
     update |= {"tax_lines": list(taxes), "line_items": lines}
+    update |= {"tax_inclusive_amount": gross, "amount_due": gross}
     if buyer:
         update["buyer"] = base.buyer.model_copy(update=buyer)
     return base.model_copy(update=update)
@@ -177,7 +179,11 @@ async def test_negative_vat_of_a_correction_is_kept(sample_invoice: KSeFInvoice)
             None,
             "exemption_reason",
         ),
-        (_tax("AE", "0", "100"), {"nip": None}, "reverse charge.*NIP.*EU VAT"),
+        (
+            _tax("AE", "0", "100"),
+            {"nip": None, "vat_id": None},
+            "reverse charge.*NIP.*EU VAT",
+        ),
     ],
 )
 async def test_unsupported_vat_is_refused(

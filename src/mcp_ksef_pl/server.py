@@ -25,7 +25,7 @@ from .config import KSeFSettings
 from .generator import FA2Generator, FA3Generator
 from .lifecycle import KSeFLifecycleManager, KSeFSearchCriteria, KSeFSubmissionMetadata
 from .models import KSeFFA3Options, KSeFInvoice
-from .parser import FA2Parser
+from .parser import FA2Parser, FA3Parser
 from .party_validator import PolishPartyValidator, validate_nip, validate_regon
 from .peppol import PeppolUBLGenerator
 from .peppol.validator import PeppolValidator
@@ -39,6 +39,7 @@ _fa3_generator = FA3Generator()
 _fa2_validator = FA2Validator()
 _fa3_validator = FA3Validator()
 _fa2_parser = FA2Parser()
+_fa3_parser = FA3Parser()
 _peppol_generator = PeppolUBLGenerator()
 _peppol_validator = PeppolValidator()
 _party_validator = PolishPartyValidator()
@@ -100,8 +101,21 @@ async def generate_fa3_invoice(
     Use this tool, not generate_fa2_invoice, before calling submit_invoice_to_ksef.
 
     The seller's nip must be a Polish NIP (10 digits).
-    The buyer's nip may be a Polish NIP, eu_vat_country/eu_vat_id for EU
-    cross-border, or neither (emits <BrakID>).
+    The buyer is identified by nip, by eu_vat_country/eu_vat_id or by vat_id;
+    <BrakID> is written only when none of them is given. City and postcode go into
+    the second address line.
+
+    tax_lines are required and must agree with the lines and the totals.
+    Refused, not dropped: prepaid and rounding amounts, an amount_due that differs
+    from the total, advance and settlement invoices, and a taxed foreign currency
+    invoice without the VAT in PLN (one taxed rate, vat_accounting_currency_code
+    'PLN' and tax_total_in_accounting_currency). A credit note (type 381) needs
+    rodzaj_faktury='KOR', a correction reference and negative amounts.
+    delivery_date (P_6) or the billing period (OkresFa) is written.
+
+    Annotations: cash_accounting, self_billing (or type 389),
+    triangular_simplified and split_payment. split_payment must be set for a taxed
+    invoice above PLN 15,000 or in a foreign currency.
 
     Line quantities may have up to 6 decimals and unit prices up to 8 (KSeF
     schema limits). Values with more decimals are refused, not rounded.
@@ -124,8 +138,8 @@ async def generate_fa3_invoice(
       - IPKSeF / LinkDoPlatnosci payment identifiers (PL-2.2)
       - Correction invoice reference (rodzaj_faktury=KOR + correction block) (PL-4.1)
       - Supporting document attachments (<Zalacznik>) (PL-2.3)
-      - Additional buyer entities (<Podmiot3>) (PL-2.4)
-      - Authorised representative (<PodmiotUpowazniony>) (PL-2.4)
+      - Third parties (<Podmiot3>), and the buyer_jst / buyer_vat_group flags
+      - Enforcement authority, bailiff or tax representative (<PodmiotUpowazniony>)
 
     Returns the FA(3) XML string ready for submit_invoice_to_ksef.
     """
@@ -135,8 +149,8 @@ async def generate_fa3_invoice(
 async def validate_fa2_invoice(xml_content: str) -> DocumentValidationResult:
     """Validate a KSeF FA(2) XML invoice.
 
-    Runs XSD validation (when the official schema is present) and Polish
-    business-rule checks.  Returns a DocumentValidationResult with errors and warnings.
+    Runs XSD validation and Polish business-rule checks. A document that cannot be
+    parsed, or a schema check that cannot run, gives valid=false.
     """
     return await _fa2_validator.validate(xml_content)
 
@@ -144,10 +158,11 @@ async def validate_fa2_invoice(xml_content: str) -> DocumentValidationResult:
 async def validate_fa3_invoice(xml_content: str) -> DocumentValidationResult:
     """Validate a KSeF FA(3) XML invoice before submission to KSeF API v2 (PL-6.2).
 
-    Runs XSD validation against specs/schemat_FA(3)_v1-0E.xsd (requires lxml)
-    and FA(3)-specific business-rule checks including namespace, mandatory
-    Adnotacje sub-elements, JST/GV flags, and the absence of the FA(2)
-    <FaWiersze> wrapper.
+    Runs XSD validation against the bundled FA(3) schema, the KSeF rules on the
+    encoding, processing instructions and discouraged characters, and
+    business-rule checks (namespace, mandatory elements, JST/GV flags, P_15
+    against the VAT totals of a VAT invoice). A document that cannot be parsed,
+    or a schema check that cannot run, gives valid=false.
 
     Call this after generate_fa3_invoice and before submit_invoice_to_ksef.
     Returns a DocumentValidationResult with errors and warnings.
@@ -161,6 +176,16 @@ async def parse_fa2_invoice(xml_content: str) -> dict[str, Any]:
     Returns a nested dict with 'header', 'seller', 'buyer', 'invoice', and 'lines' keys.
     """
     return await _fa2_parser.parse(xml_content)
+
+
+async def parse_fa3_invoice(xml_content: str) -> dict[str, Any]:
+    """Parse a KSeF FA(3) XML invoice into a structured dictionary.
+
+    Returns a nested dict with 'header', 'seller', 'buyer', 'invoice', and 'lines'
+    keys. Only the fields named in the result are read: correction data, annexes,
+    third parties and payment details are not returned.
+    """
+    return await _fa3_parser.parse(xml_content)
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +287,8 @@ async def search_ksef_invoices(
     date_from: str,
     date_to: str,
     subject_type: str = "Subject1",
-) -> list[dict[str, Any]]:
+    page_offset: int = 0,
+) -> dict[str, Any]:
     """Query invoices stored in KSeF for a date range.
 
     Parameters
@@ -272,11 +298,25 @@ async def search_ksef_invoices(
     subject_type: 'Subject1' (seller), 'Subject2' (buyer), 'Subject3' (third party),
                   or 'SubjectAuthorized' (authorised representative). Case-insensitive;
                   normalized to the KSeF v2 PascalCase enum before submission.
+    page_offset:  Page to start from (250 invoices per page); use next_page_offset
+                  of the previous result to continue.
+
+    Returns a dict with:
+      invoices          up to 2000 invoice metadata records
+      has_more          true when the date range holds more records
+      is_truncated      true when KSeF reached its 10,000 record limit; narrow the
+                        date range to read the rest
+      next_page_offset  value for page_offset, or null
     """
     settings = KSeFSettings()
     manager = KSeFLifecycleManager(settings)
     return await manager.search_documents(
-        KSeFSearchCriteria(date_from=date_from, date_to=date_to, subject_type=subject_type)
+        KSeFSearchCriteria(
+            date_from=date_from,
+            date_to=date_to,
+            subject_type=subject_type,
+            page_offset=page_offset,
+        )
     )
 
 
@@ -333,6 +373,7 @@ async def generate_peppol_invoice(invoice: KSeFInvoice) -> str:
 
     Use this for cross-border B2B invoicing via the Peppol network.
     For domestic Polish invoicing, use generate_fa3_invoice instead.
+    Seller and buyer need a postal address.
     """
     return await _peppol_generator.generate(invoice)
 
@@ -367,6 +408,7 @@ def _register_pl_tools(mcp: Any) -> None:
     mcp.tool()(validate_fa2_invoice)
     mcp.tool()(validate_fa3_invoice)
     mcp.tool()(parse_fa2_invoice)
+    mcp.tool()(parse_fa3_invoice)
     mcp.tool()(submit_invoice_to_ksef)
     mcp.tool()(get_ksef_invoice_status)
     mcp.tool()(search_ksef_invoices)

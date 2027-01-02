@@ -2,7 +2,7 @@
 
 This file is generated from the MCP server's tool registry by `scripts/gen_tool_reference.py`. Do not edit it by hand; run the script instead.
 
-**Tools:** 65
+**Tools:** 66
 
 ## `build_mls_message`
 
@@ -214,8 +214,21 @@ FA(3) is required for all new invoice submissions via KSeF API v2.
 Use this tool, not generate_fa2_invoice, before calling submit_invoice_to_ksef.
 
 The seller's nip must be a Polish NIP (10 digits).
-The buyer's nip may be a Polish NIP, eu_vat_country/eu_vat_id for EU
-cross-border, or neither (emits <BrakID>).
+The buyer is identified by nip, by eu_vat_country/eu_vat_id or by vat_id;
+<BrakID> is written only when none of them is given. City and postcode go into
+the second address line.
+
+tax_lines are required and must agree with the lines and the totals.
+Refused, not dropped: prepaid and rounding amounts, an amount_due that differs
+from the total, advance and settlement invoices, and a taxed foreign currency
+invoice without the VAT in PLN (one taxed rate, vat_accounting_currency_code
+'PLN' and tax_total_in_accounting_currency). A credit note (type 381) needs
+rodzaj_faktury='KOR', a correction reference and negative amounts.
+delivery_date (P_6) or the billing period (OkresFa) is written.
+
+Annotations: cash_accounting, self_billing (or type 389),
+triangular_simplified and split_payment. split_payment must be set for a taxed
+invoice above PLN 15,000 or in a foreign currency.
 
 Line quantities may have up to 6 decimals and unit prices up to 8 (KSeF
 schema limits). Values with more decimals are refused, not rounded.
@@ -238,8 +251,8 @@ Use the optional `options` parameter to supply:
   - IPKSeF / LinkDoPlatnosci payment identifiers (PL-2.2)
   - Correction invoice reference (rodzaj_faktury=KOR + correction block) (PL-4.1)
   - Supporting document attachments (<Zalacznik>) (PL-2.3)
-  - Additional buyer entities (<Podmiot3>) (PL-2.4)
-  - Authorised representative (<PodmiotUpowazniony>) (PL-2.4)
+  - Third parties (<Podmiot3>), and the buyer_jst / buyer_vat_group flags
+  - Enforcement authority, bailiff or tax representative (<PodmiotUpowazniony>)
 
 Returns the FA(3) XML string ready for submit_invoice_to_ksef.
 
@@ -254,6 +267,7 @@ Generate a Peppol BIS Billing 3.0 / EN 16931 UBL 2.1 XML invoice.
 
 Use this for cross-border B2B invoicing via the Peppol network.
 For domestic Polish invoicing, use generate_fa3_invoice instead.
+Seller and buyer need a postal address.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -447,6 +461,18 @@ Returns a nested dict with 'header', 'seller', 'buyer', 'invoice', and 'lines' k
 |---|---|---|---|---|
 | `xml_content` | string | yes |  |  |
 
+## `parse_fa3_invoice`
+
+Parse a KSeF FA(3) XML invoice into a structured dictionary.
+
+Returns a nested dict with 'header', 'seller', 'buyer', 'invoice', and 'lines'
+keys. Only the fields named in the result are read: correction data, annexes,
+third parties and payment details are not returned.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `xml_content` | string | yes |  |  |
+
 ## `peppol_directory_search`
 
 Search the Peppol Directory for registered participants.
@@ -614,6 +640,7 @@ Query invoices stored in KSeF for a date range.
 | `date_from` | string | yes |  |  |
 | `date_to` | string | yes |  |  |
 | `subject_type` | string | no | `'Subject1'` | or 'SubjectAuthorized' (authorised representative). Case-insensitive;           normalized to the KSeF v2 PascalCase enum before submission. |
+| `page_offset` | integer | no | `0` | of the previous result to continue. |
 
 ## `submit_invoice_to_ksef`
 
@@ -648,8 +675,8 @@ Runs XSD structural validation, then Schematron business rules
 
 Validate a KSeF FA(2) XML invoice.
 
-Runs XSD validation (when the official schema is present) and Polish
-business-rule checks.  Returns a DocumentValidationResult with errors and warnings.
+Runs XSD validation and Polish business-rule checks. A document that cannot be
+parsed, or a schema check that cannot run, gives valid=false.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -659,10 +686,11 @@ business-rule checks.  Returns a DocumentValidationResult with errors and warnin
 
 Validate a KSeF FA(3) XML invoice before submission to KSeF API v2 (PL-6.2).
 
-Runs XSD validation against specs/schemat_FA(3)_v1-0E.xsd (requires lxml)
-and FA(3)-specific business-rule checks including namespace, mandatory
-Adnotacje sub-elements, JST/GV flags, and the absence of the FA(2)
-<FaWiersze> wrapper.
+Runs XSD validation against the bundled FA(3) schema, the KSeF rules on the
+encoding, processing instructions and discouraged characters, and
+business-rule checks (namespace, mandatory elements, JST/GV flags, P_15
+against the VAT totals of a VAT invoice). A document that cannot be parsed,
+or a schema check that cannot run, gives valid=false.
 
 Call this after generate_fa3_invoice and before submit_invoice_to_ksef.
 Returns a DocumentValidationResult with errors and warnings.

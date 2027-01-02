@@ -435,8 +435,8 @@ class TestSearchDocuments:
         assert called_payload["dateRange"]["dateType"] == "Issue"
         assert called_payload["dateRange"]["from"] == "2026-01-01T00:00:00+00:00"
         assert called_payload["dateRange"]["to"] == "2026-01-31T23:59:59+00:00"
-        assert len(results) == 1
-        assert results[0]["ksefNumber"] == "REF-001"
+        assert results["invoices"] == [{"ksefNumber": "REF-001"}]
+        assert results["has_more"] is False
 
     @pytest.mark.asyncio
     async def test_search_defaults(self, test_settings: KSeFSettings) -> None:

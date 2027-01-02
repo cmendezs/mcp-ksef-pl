@@ -73,6 +73,9 @@ from .security import MFKeyPinningError, verify_mf_spki_pin
 
 logger = get_logger(__name__)
 
+# 2000 invoices per search call; the metadata query allows 16 requests a minute.
+_MAX_PAGES = 8
+
 # formCode declared when opening a KSeF v2 online session.
 # KSeF API v2 supports FA(3) for new submissions; FA(2) is not accepted.
 _FORM_CODE_FA3 = {
@@ -225,9 +228,16 @@ class KSeFClient(BaseEInvoicingClient):
         response = await self._request("GET", f"/sessions/{_segment(session_reference)}")
         return response.json()  # type: ignore[no-any-return]
 
-    async def query_invoices(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """POST /invoices/query/metadata — search invoice metadata."""
-        response = await self._request("POST", "/invoices/query/metadata", json=payload)
+    async def query_invoices(
+        self, payload: dict[str, Any], *, page_offset: int = 0, page_size: int = 250
+    ) -> dict[str, Any]:
+        """POST /invoices/query/metadata — one page of invoice metadata."""
+        response = await self._request(
+            "POST",
+            "/invoices/query/metadata",
+            params={"pageOffset": page_offset, "pageSize": page_size},
+            json=payload,
+        )
         return response.json()  # type: ignore[no-any-return]
 
     async def healthcheck(self) -> dict[str, Any]:
@@ -259,6 +269,7 @@ class KSeFSearchCriteria(SearchCriteria):
     date_to: str | None = None
     subject_type: str = "Subject1"
     date_type: str = "Invoicing"
+    page_offset: int = 0
 
 
 class KSeFLifecycleManager(BaseLifecycleManager):
@@ -414,8 +425,10 @@ class KSeFLifecycleManager(BaseLifecycleManager):
             return await self._client.get_invoice_status(session_ref, invoice_ref)
         return await self._client.get_session_status(document_id)
 
-    async def search_documents(self, criteria: KSeFSearchCriteria) -> list[dict[str, Any]]:
-        """Query KSeF invoice metadata.
+    async def search_documents(  # type: ignore[override]
+        self, criteria: KSeFSearchCriteria
+    ) -> dict[str, Any]:
+        """Query KSeF invoice metadata, reading up to _MAX_PAGES pages.
 
         Args:
             criteria: `KSeFSearchCriteria` — ``date_from``/``date_to`` are
@@ -438,8 +451,23 @@ class KSeFLifecycleManager(BaseLifecycleManager):
                 "to": date_to,
             },
         }
-        result = await self._client.query_invoices(payload)
-        return result.get("invoices", [])  # type: ignore[return-value]
+        invoices: list[dict[str, Any]] = []
+        offset = criteria.page_offset
+        has_more = truncated = False
+        for _ in range(_MAX_PAGES):
+            result = await self._client.query_invoices(payload, page_offset=offset)
+            invoices.extend(result.get("invoices", []))
+            has_more = bool(result.get("hasMore"))
+            truncated = bool(result.get("isTruncated"))
+            if not has_more or truncated:
+                break
+            offset += 1
+        return {
+            "invoices": invoices,
+            "has_more": has_more,
+            "is_truncated": truncated,
+            "next_page_offset": offset if has_more and not truncated else None,
+        }
 
     async def healthcheck(self) -> dict[str, Any]:
         try:

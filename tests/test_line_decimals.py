@@ -6,7 +6,7 @@ beyond them must be refused rather than rounded.
 """
 
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 from lxml import etree
@@ -42,7 +42,17 @@ def _with_line(
             "line_net_amount": Decimal(net),
         }
     )
-    return invoice.model_copy(update={"line_items": [line]})
+    total = Decimal(net).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    vat = (total * Decimal("0.23")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    tax = invoice.tax_lines[0].model_copy(update={"taxable_amount": total, "tax_amount": vat})
+    return invoice.model_copy(
+        update={
+            "line_items": [line],
+            "tax_lines": [tax],
+            "tax_inclusive_amount": total + vat,
+            "amount_due": total + vat,
+        }
+    )
 
 
 async def _generate(variant: str, invoice: KSeFInvoice) -> str:

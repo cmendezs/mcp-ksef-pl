@@ -41,6 +41,11 @@ mcp-publisher publish
 
 ## Changelog
 
+### [0.12.2] - 2027-01-02
+
+- Fixes for wrong invoices and false "valid" results. Contains breaking changes: see `CHANGELOG.md`.
+- New tool `parse_fa3_invoice`. Core pin raised to `>=1.46.1`.
+
 ### [0.12.1] - 2026-12-31
 
 - Security: `get_ksef_invoice_status` validates the session and invoice reference numbers before placing them in the KSeF API path.

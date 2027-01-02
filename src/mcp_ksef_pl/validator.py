@@ -3,21 +3,23 @@
 FA(2): XSD loaded from mcp_ksef_pl/schemas/schemat_FA(2)_v1-0E.xsd via importlib.resources.
 FA(3): XSD loaded from mcp_ksef_pl/schemas/schemat_FA(3)_v1-0E.xsd via importlib.resources.
 
-Both validators require lxml for XSD validation.  Without lxml only the
-structural / business-rule checks run.
+A document is valid only when every check has run: XML that cannot be parsed, or
+a schema check that cannot run, gives an error.
 """
 
 import atexit
 import re
 from contextlib import ExitStack
+from decimal import Decimal, InvalidOperation
 from importlib.resources import as_file, files
+from typing import Any
 
 from mcp_einvoicing_core import (
     BaseDocumentValidator,
     DocumentValidationResult,
     XSDValidationError,
 )
-from mcp_einvoicing_core.xml_utils import safe_fromstring, safe_parser
+from mcp_einvoicing_core.xml_utils import safe_fromstring, safe_parser, sanitize_xml_text
 
 _FA2_NS = "http://crd.gov.pl/wzor/2023/06/29/12648/"
 _FA3_NS = "http://crd.gov.pl/wzor/2025/06/25/13775/"
@@ -59,46 +61,135 @@ def _xsd_validate(
     schema_path: str | None,
     schema_version: str,
     errors: list[str],
-    warnings: list[str],
     metadata: dict[str, object],
-) -> None:
-    """Run XSD validation if lxml and the schema file are available.
+) -> Any:
+    """Parse the document and run XSD validation.
 
-    On an XSD-invalid document, appends the lxml error messages to *errors*
-    and sets metadata["xsd_validated"] = True (validation ran; the document
-    failed it) — this function never raises XSDValidationError itself, since
-    callers expect a populated DocumentValidationResult(valid=False, ...),
-    not an exception, for a structurally invalid document.
+    Returns the parsed root, or None when the document cannot be parsed. Every
+    reason for not running the schema check is an error, so that a document is
+    never reported valid without it.
     """
+    metadata["xsd_validated"] = False
     has_lxml, etree = _load_lxml()
-    if has_lxml and schema_path and etree is not None:
-        try:
-            xsd_doc = etree.parse(schema_path, safe_parser())
-            schema = etree.XMLSchema(xsd_doc)
-            doc = safe_fromstring(xml_content.encode())
-            if not schema.validate(doc):
-                xsd_error = XSDValidationError(
-                    errors=[str(e) for e in schema.error_log],
-                    schema_version=schema_version,
-                )
-                errors.append(str(xsd_error))
-            metadata["xsd_validated"] = True
-        except Exception as exc:
-            warnings.append(f"XSD validation skipped due to parse error: {exc}")
-            metadata["xsd_validated"] = False
-    else:
-        reason = (
-            "lxml not installed."
-            if not has_lxml
-            else (
-                f"bundled schema resource missing (resolved path: {schema_path!r}). "
-                "This indicates a packaging regression, not a normal installation "
-                "variant — the XSD ships inside mcp_ksef_pl.schemas and should "
-                "always be resolvable."
-            )
+    if not has_lxml or etree is None:
+        errors.append("XSD validation could not run: lxml is not installed.")
+        return None
+    try:
+        root = safe_fromstring(xml_content.encode())
+    except Exception as exc:
+        errors.append(f"The XML cannot be parsed: {exc}")
+        return None
+    if not schema_path:
+        errors.append(
+            "XSD validation could not run: the bundled schema resource is missing. "
+            "This indicates a packaging regression."
         )
-        warnings.append("XSD validation skipped: " + reason)
-        metadata["xsd_validated"] = False
+        return root
+    try:
+        schema = etree.XMLSchema(etree.parse(schema_path, safe_parser()))
+        if not schema.validate(root):
+            xsd_error = XSDValidationError(
+                errors=[str(e) for e in schema.error_log],
+                schema_version=schema_version,
+            )
+            errors.append(str(xsd_error))
+        metadata["xsd_validated"] = True
+    except Exception as exc:
+        errors.append(f"XSD validation could not run: {exc}")
+    return root
+
+
+def _check_transport_rules(xml_content: str, root: Any) -> list[str]:
+    """Rules that KSeF applies on top of the schema (API changelog 2.3.0 and 2.4.0)."""
+    errors: list[str] = []
+    match = re.match(r"\ufeff?<\?xml\s[^>]*?encoding\s*=\s*[\"']([^\"']*)", xml_content)
+    if match and match.group(1).upper() != "UTF-8":
+        errors.append(f"KSeF accepts UTF-8 only; the prolog declares {match.group(1)!r}.")
+    if root is None:
+        return errors
+    if root.getroottree().xpath("//processing-instruction()"):
+        errors.append("KSeF refuses XML processing instructions.")
+    from lxml import etree
+
+    try:
+        sanitize_xml_text(xml_content)
+        sanitize_xml_text(etree.tostring(root, encoding="unicode"))
+    except ValueError as exc:
+        errors.append(f"KSeF refuses discouraged Unicode characters: {exc}")
+    return errors
+
+
+def _check_business_rules(
+    root: Any,
+    namespace: str,
+    label: str,
+    header: tuple[str, ...],
+    required: tuple[tuple[str, str], ...],
+) -> list[str]:
+    """Check the parsed tree, so that any namespace prefix is accepted."""
+    if root is None:
+        return []
+    if root.tag != f"{{{namespace}}}Faktura":
+        return [f"Expected {label} namespace '{namespace}' not found."]
+    ns = {"n": namespace}
+    errors: list[str] = []
+    for tag in header:
+        if root.find(f"n:Naglowek/n:{tag}", ns) is None:
+            errors.append(f"Missing mandatory header element: {tag}.")
+    for path, message in required:
+        if root.find("/".join(f"n:{part}" for part in path.split("/")), ns) is None:
+            errors.append(message)
+    date_element = root.find("n:Fa/n:P_1", ns)
+    if date_element is not None and not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}", (date_element.text or "").strip()
+    ):
+        errors.append("<P_1> must contain a date in YYYY-MM-DD format.")
+    if root.find("n:Fa/n:FaWiersze", ns) is not None:
+        errors.append(
+            f"{label} must not use a <FaWiersze> wrapper; "
+            "<FaWiersz> elements are direct children of <Fa>."
+        )
+    errors.extend(_check_total(root, ns))
+    return errors
+
+
+def _check_total(root: Any, ns: dict[str, str]) -> list[str]:
+    """For a plain VAT invoice, P_15 is the sum of the P_13_x and P_14_x totals.
+
+    A difference of up to 1.00 is accepted. The margin scheme (P_13_11) and every
+    other invoice type are not checked.
+    """
+    fa = root.find("n:Fa", ns)
+    if fa is None or fa.findtext("n:RodzajFaktury", "", ns).strip() != "VAT":
+        return []
+    if fa.find("n:P_13_11", ns) is not None:
+        return []
+    total = fa.findtext("n:P_15", None, ns)
+    if total is None:
+        return []
+    try:
+        parts = [
+            Decimal((child.text or "").strip())
+            for child in fa
+            if isinstance(child.tag, str)
+            and re.fullmatch(r"P_1[34]_\d+(_\d)?", child.tag.rpartition("}")[2])
+        ]
+        difference = Decimal(total.strip()) - sum(parts, Decimal("0"))
+    except InvalidOperation:
+        return []  # the schema check reports the malformed number
+    if abs(difference) > 1:
+        return [f"P_15 {total.strip()} differs from the sum of the P_13_x and P_14_x totals."]
+    return []
+
+
+_HEADER = ("KodFormularza", "WariantFormularza", "DataWytworzeniaFa")
+_COMMON = (
+    ("Podmiot1", "Missing seller block <Podmiot1>."),
+    ("Podmiot2", "Missing buyer block <Podmiot2>."),
+    ("Fa/P_1", "Missing invoice date <P_1>."),
+    ("Fa/P_2", "Missing invoice number <P_2>."),
+    ("Fa/P_15", "Missing gross total <P_15>."),
+)
 
 
 class FA2Validator(BaseDocumentValidator):
@@ -112,74 +203,15 @@ class FA2Validator(BaseDocumentValidator):
 
     async def validate(self, xml_content: str) -> DocumentValidationResult:
         errors: list[str] = []
-        warnings: list[str] = []
         metadata: dict[str, object] = {"schema_version": _FA2_SCHEMA_VERSION}
-
-        _xsd_validate(
-            xml_content,
-            self.get_schema_path(),
-            _FA2_SCHEMA_VERSION,
-            errors,
-            warnings,
-            metadata,
+        root = _xsd_validate(
+            xml_content, self.get_schema_path(), _FA2_SCHEMA_VERSION, errors, metadata
         )
-        errors.extend(self._check_business_rules(xml_content))
-
+        required = (*_COMMON, ("Fa/FaWiersz", "Missing invoice lines <FaWiersz>."))
+        errors.extend(_check_business_rules(root, _FA2_NS, "FA(2)", _HEADER, required))
         return DocumentValidationResult(
-            valid=len(errors) == 0,
-            errors=errors,
-            warnings=warnings,
-            metadata=metadata,
+            valid=len(errors) == 0, errors=errors, warnings=[], metadata=metadata
         )
-
-    def _check_business_rules(self, xml_content: str) -> list[str]:
-        errors: list[str] = []
-
-        # Namespace presence
-        if _FA2_NS not in xml_content:
-            errors.append(f"Expected FA(2) namespace '{_FA2_NS}' not found.")
-
-        # Mandatory header fields
-        for tag in ("<KodFormularza", "<WariantFormularza>", "<DataWytworzeniaFa>"):
-            if tag not in xml_content:
-                errors.append(f"Missing mandatory header element: {tag.strip('<')}.")
-
-        # Seller NIP (Podmiot1 block)
-        if "<Podmiot1>" not in xml_content:
-            errors.append("Missing seller block <Podmiot1>.")
-
-        # Buyer block
-        if "<Podmiot2>" not in xml_content:
-            errors.append("Missing buyer block <Podmiot2>.")
-
-        # Invoice date P_1
-        if "<P_1>" not in xml_content:
-            errors.append("Missing invoice date <P_1>.")
-        else:
-            match = re.search(r"<P_1>(\d{4}-\d{2}-\d{2})</P_1>", xml_content)
-            if not match:
-                errors.append("<P_1> must contain a date in YYYY-MM-DD format.")
-
-        # Invoice number P_2
-        if "<P_2>" not in xml_content:
-            errors.append("Missing invoice number <P_2>.")
-
-        # Gross total P_15
-        if "<P_15>" not in xml_content:
-            errors.append("Missing gross total <P_15>.")
-
-        # Invoice lines — FA(2), like FA(3), has no <FaWiersze> wrapper;
-        # <FaWiersz> elements are direct children of <Fa> (verified against
-        # schemat_FA(2)_v1-0E.xsd).
-        if "<FaWiersz>" not in xml_content:
-            errors.append("Missing invoice lines <FaWiersz>.")
-        if "<FaWiersze>" in xml_content:
-            errors.append(
-                "FA(2) must not use a <FaWiersze> wrapper; "
-                "<FaWiersz> elements are direct children of <Fa>."
-            )
-
-        return errors
 
 
 class FA3Validator(BaseDocumentValidator):
@@ -193,84 +225,19 @@ class FA3Validator(BaseDocumentValidator):
 
     async def validate(self, xml_content: str) -> DocumentValidationResult:
         errors: list[str] = []
-        warnings: list[str] = []
         metadata: dict[str, object] = {"schema_version": _FA3_SCHEMA_VERSION}
-
-        _xsd_validate(
-            xml_content,
-            self.get_schema_path(),
-            _FA3_SCHEMA_VERSION,
-            errors,
-            warnings,
-            metadata,
+        root = _xsd_validate(
+            xml_content, self.get_schema_path(), _FA3_SCHEMA_VERSION, errors, metadata
         )
-        errors.extend(self._check_business_rules(xml_content))
-
+        errors.extend(_check_transport_rules(xml_content, root))
+        required = (
+            *_COMMON,
+            ("Podmiot2/JST", "Missing mandatory FA(3) buyer flag <JST>."),
+            ("Podmiot2/GV", "Missing mandatory FA(3) buyer flag <GV>."),
+            ("Fa/RodzajFaktury", "Missing mandatory FA(3) element <RodzajFaktury>."),
+            ("Fa/Adnotacje", "Missing mandatory FA(3) element <Adnotacje>."),
+        )
+        errors.extend(_check_business_rules(root, _FA3_NS, "FA(3)", _HEADER, required))
         return DocumentValidationResult(
-            valid=len(errors) == 0,
-            errors=errors,
-            warnings=warnings,
-            metadata=metadata,
+            valid=len(errors) == 0, errors=errors, warnings=[], metadata=metadata
         )
-
-    def _check_business_rules(self, xml_content: str) -> list[str]:
-        errors: list[str] = []
-
-        # Namespace presence
-        if _FA3_NS not in xml_content:
-            errors.append(f"Expected FA(3) namespace '{_FA3_NS}' not found.")
-
-        # Mandatory header fields
-        for tag in ("<KodFormularza", "<WariantFormularza>", "<DataWytworzeniaFa>"):
-            if tag not in xml_content:
-                errors.append(f"Missing mandatory header element: {tag.strip('<')}.")
-
-        # Seller block
-        if "<Podmiot1>" not in xml_content:
-            errors.append("Missing seller block <Podmiot1>.")
-
-        # Buyer block (FA(3) mandates JST and GV flags)
-        if "<Podmiot2>" not in xml_content:
-            errors.append("Missing buyer block <Podmiot2>.")
-        else:
-            if "<JST>" not in xml_content:
-                errors.append("Missing mandatory FA(3) buyer flag <JST>.")
-            if "<GV>" not in xml_content:
-                errors.append("Missing mandatory FA(3) buyer flag <GV>.")
-
-        # Invoice date P_1
-        if "<P_1>" not in xml_content:
-            errors.append("Missing invoice date <P_1>.")
-        else:
-            match = re.search(r"<P_1>(\d{4}-\d{2}-\d{2})</P_1>", xml_content)
-            if not match:
-                errors.append("<P_1> must contain a date in YYYY-MM-DD format.")
-
-        # Invoice number P_2
-        if "<P_2>" not in xml_content:
-            errors.append("Missing invoice number <P_2>.")
-
-        # Gross total P_15
-        if "<P_15>" not in xml_content:
-            errors.append("Missing gross total <P_15>.")
-
-        # RodzajFaktury (mandatory in FA(3))
-        if "<RodzajFaktury>" not in xml_content:
-            errors.append("Missing mandatory FA(3) element <RodzajFaktury>.")
-
-        # Adnotacje with FA(3)-specific sub-elements
-        if "<Adnotacje>" not in xml_content:
-            errors.append("Missing mandatory FA(3) element <Adnotacje>.")
-        else:
-            for sub in ("<Zwolnienie>", "<NoweSrodkiTransportu>", "<PMarzy>"):
-                if sub not in xml_content:
-                    errors.append(f"Missing mandatory FA(3) Adnotacje sub-element {sub}.")
-
-        # FA(3) must NOT use the FA(2) <FaWiersze> wrapper
-        if "<FaWiersze>" in xml_content:
-            errors.append(
-                "FA(3) must not use <FaWiersze> wrapper; "
-                "<FaWiersz> elements are direct children of <Fa>."
-            )
-
-        return errors

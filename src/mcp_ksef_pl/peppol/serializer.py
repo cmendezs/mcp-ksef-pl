@@ -65,14 +65,8 @@ class KSeFPeppolUBLSerializer(EN16931UBLSerializer):
         effective_address = party.address or EN16931Address(
             line_one="", city="", postcode="", country_code="PL"
         )
-        proxy = EN16931Party(
-            name=party.name,
-            address=effective_address,
-            vat_id=_resolve_vat_id(party),
-            electronic_address=party.electronic_address,
-            electronic_address_scheme=party.electronic_address_scheme,
-            contact_name=party.contact_name,
-            contact_phone=party.contact_phone,
-            contact_email=party.contact_email,
+        # A copy keeps every other field of the party.
+        copy = party.model_copy(
+            update={"address": effective_address, "vat_id": _resolve_vat_id(party)}
         )
-        super()._build_party(parent, wrapper, proxy)
+        super()._build_party(parent, wrapper, copy)

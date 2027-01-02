@@ -1,4 +1,4 @@
-"""FA(2) XML parser — converts KSeF XML into a Python dict and InvoiceDocument."""
+"""FA(2) and FA(3) XML parsers: convert KSeF XML into a Python dict and InvoiceDocument."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from mcp_einvoicing_core import (
 from mcp_einvoicing_core.xml_utils import safe_fromstring
 
 _FA2_NS = "http://crd.gov.pl/wzor/2023/06/29/12648/"
-_NS_MAP = {"fa": _FA2_NS}
+_FA3_NS = "http://crd.gov.pl/wzor/2025/06/25/13775/"
 
 
 def _load_etree() -> Any:
@@ -37,18 +37,21 @@ def _text(element: Any, xpath: str, ns: dict[str, str]) -> str:
 
 def _exemption_code(rate: str) -> str:
     """Return the P_12 value when it is a code ("zw", "oo", "np"), or "" for a rate."""
-    return "" if rate.isdigit() else rate
+    return "" if rate.isdigit() or rate.startswith("0 ") else rate
 
 
 def _parse_party(el: Any, ns: dict[str, str]) -> dict[str, Any]:
     return {
         "nip": _text(el, ".//fa:NIP", ns),
+        "other_id": _text(el, ".//fa:NrID", ns),
         "vat_ue_code": _text(el, ".//fa:KodUE", ns),
         "vat_ue_nr": _text(el, ".//fa:NrVatUE", ns),
         "name": _text(el, ".//fa:Nazwa", ns),
+        "gln": _text(el, ".//fa:GLN", ns),
         "address": {
             "country": _text(el, ".//fa:KodKraju", ns),
             "street": _text(el, ".//fa:AdresL1", ns),
+            "line_two": _text(el, ".//fa:AdresL2", ns),
             "postal_code": _text(el, ".//fa:KodPocztowy", ns),
             "city": _text(el, ".//fa:Miejscowosc", ns),
             "province": _text(el, ".//fa:Wojewodztwo", ns),
@@ -59,14 +62,22 @@ def _parse_party(el: Any, ns: dict[str, str]) -> dict[str, Any]:
 class FA2Parser(BaseDocumentParser):
     """Parses KSeF FA(2) XML documents."""
 
+    namespace = _FA2_NS
+    label = "FA(2)"
+
     async def parse(self, document: str) -> dict[str, Any]:
         root = safe_fromstring(document.encode())
-        ns = _NS_MAP
+        if root.tag != f"{{{self.namespace}}}Faktura":
+            raise ValidationError(
+                f"This is not a KSeF {self.label} invoice (root element {root.tag!r}). "
+                "Use parse_fa2_invoice for FA(2) and parse_fa3_invoice for FA(3)."
+            )
+        ns = {"fa": self.namespace}
 
-        schema_version = root.findtext(f"{{{_FA2_NS}}}Naglowek/{{{_FA2_NS}}}KodFormularza") or ""
+        schema_version = _text(root, "fa:Naglowek/fa:KodFormularza", ns)
         header = {
             "schema_version": schema_version,
-            "created_at": _text(root, "fa:Naglowek/fa:DataWytworzenieFa", ns),
+            "created_at": _text(root, "fa:Naglowek/fa:DataWytworzeniaFa", ns),
             "system_info": _text(root, "fa:Naglowek/fa:SystemInfo", ns),
         }
 
@@ -85,8 +96,10 @@ class FA2Parser(BaseDocumentParser):
                     "unit": _text(row, "fa:P_8A", ns),
                     "quantity": _text(row, "fa:P_8B", ns),
                     "unit_price_net": _text(row, "fa:P_9A", ns),
+                    "unit_price_gross": _text(row, "fa:P_9B", ns),
                     "discount_net": _text(row, "fa:P_10", ns),
                     "line_total_net": _text(row, "fa:P_11", ns),
+                    "line_total_gross": _text(row, "fa:P_11A", ns),
                     "vat_rate": _text(row, "fa:P_12", ns),
                     "vat_exemption_code": _exemption_code(_text(row, "fa:P_12", ns)),
                 }
@@ -120,7 +133,7 @@ class FA2Parser(BaseDocumentParser):
                 "net_eu_services": _text(fa, "fa:P_13_9", ns),
                 "net_reverse_charge": _text(fa, "fa:P_13_10", ns),
                 "gross_total": _text(fa, "fa:P_15", ns),
-                "note": _text(fa, "fa:StopkaFaktury", ns),
+                "note": _text(root, "fa:Stopka/fa:Informacje/fa:StopkaFaktury", ns),
             },
             "lines": lines,
         }
@@ -135,14 +148,22 @@ class FA2Parser(BaseDocumentParser):
 
         def _party(p: dict[str, Any]) -> InvoiceParty:
             addr = p.get("address", {})
+            identifier = p.get("nip") or p.get("vat_ue_nr") or p.get("other_id")
+            if not identifier:
+                raise ValidationError(
+                    f"{p.get('name') or 'a party'} has no tax identifier, which the invoice "
+                    "document model requires; use parse for the raw values."
+                )
             return InvoiceParty(
                 tax_id=TaxIdentifier(
                     country_code=addr.get("country", "PL"),
-                    identifier=p.get("nip", ""),
+                    identifier=identifier,
                 ),
                 name=p.get("name", ""),
                 address=PartyAddress(
-                    street=addr.get("street", ""),
+                    street=", ".join(
+                        x for x in (addr.get("street", ""), addr.get("line_two", "")) if x
+                    ),
                     postal_code=addr.get("postal_code", ""),
                     city=addr.get("city", ""),
                     country_code=addr.get("country", "PL"),
@@ -187,6 +208,11 @@ class FA2Parser(BaseDocumentParser):
 
         lines: list[InvoiceLineItem] = []
         for i, row in enumerate(data["lines"], start=1):
+            if not (row["quantity"] and row["unit_price_net"] and row["line_total_net"]):
+                raise ValidationError(
+                    f"line {row.get('line_number') or i} has no net quantity, unit price and "
+                    "total (gross price invoice?); use parse for the raw values."
+                )
             lines.append(
                 InvoiceLineItem(
                     line_number=int(row.get("line_number") or i),
@@ -196,7 +222,9 @@ class FA2Parser(BaseDocumentParser):
                     unit_price=Decimal(row.get("unit_price_net", "0")),
                     total_price=Decimal(row.get("line_total_net", "0")),
                     vat_rate=Decimal(
-                        "0" if row.get("vat_exemption_code") else row.get("vat_rate", "23")
+                        "0"
+                        if row.get("vat_exemption_code") or row.get("vat_rate", "").startswith("0 ")
+                        else row.get("vat_rate", "23")
                     ),
                     vat_exemption_code=row.get("vat_exemption_code") or None,
                     currency=inv.get("currency", "PLN"),
@@ -208,10 +236,17 @@ class FA2Parser(BaseDocumentParser):
             date=inv.get("date", ""),
             number=inv.get("number", ""),
             currency=inv.get("currency", "PLN"),
-            transmission_format="KSeF-FA2",
+            transmission_format=f"KSeF-{self.label.replace('(', '').replace(')', '')}",
             seller=_party(s),
             buyer=_party(b),
             lines=lines,
             vat_summary=vat_summary,
             note=inv.get("note") or None,
         )
+
+
+class FA3Parser(FA2Parser):
+    """Parses KSeF FA(3) XML documents; the parsed fields are named as in FA(2)."""
+
+    namespace = _FA3_NS
+    label = "FA(3)"

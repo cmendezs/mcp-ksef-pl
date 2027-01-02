@@ -42,6 +42,7 @@ from mcp_einvoicing_core.en16931 import EN16931LineItem
 from mcp_einvoicing_core.xml_utils import format_quantity, sanitize_xml_text
 from mcp_einvoicing_core.xml_utils import xml_escape as _raw_xml_escape
 
+from .identifiers import TaxId, party_tax_id
 from .models import (
     KSeFAttachment,
     KSeFCorrectionRef,
@@ -54,7 +55,15 @@ from .models import (
 
 _NS = "http://crd.gov.pl/wzor/2023/06/29/12648/"
 _NS3 = "http://crd.gov.pl/wzor/2025/06/25/13775/"
-_SYSTEM_INFO = "mcp-ksef-pl/0.12.1"
+_SYSTEM_INFO = "mcp-ksef-pl/0.12.2"
+
+_MAX_LINES = 10_000  # FaWiersz maxOccurs in the FA(2) and FA(3) schemas
+_SPLIT_PAYMENT_THRESHOLD = Decimal("15000")  # PLN, see the P_18A schema documentation
+
+# UNCL1001 codes of BT-3 that are written as an ordinary invoice
+_INVOICE_CODES = frozenset({"380", "389", "82", "393", "751", "INVOICE"})
+_CREDIT_NOTE_CODES = frozenset({"81", "83", "381", "396", "532"})
+_CORRECTION_CODES = _CREDIT_NOTE_CODES | {"383", "384"}
 
 
 class _VatBand(NamedTuple):
@@ -237,10 +246,10 @@ def _vat_band(category: str, rate: Decimal, buyer: KSeFParty) -> _VatBand:
         )
     if category != "AE":
         return _VAT_UNTAXED[category]
-    eu_country = (buyer.eu_vat_country or "").upper()
-    if buyer.nip or eu_country == "PL":
+    tax_id = party_tax_id(buyer)
+    if tax_id and tax_id.kind == "NIP":
         return _VAT_REVERSE_CHARGE
-    if eu_country and buyer.eu_vat_id:
+    if tax_id and tax_id.kind == "EU":
         return _VAT_EU_SERVICES
     raise DocumentGenerationError(
         "reverse charge (VAT category AE) needs a buyer NIP (domestic) or EU VAT number "
@@ -248,38 +257,98 @@ def _vat_band(category: str, rate: Decimal, buyer: KSeFParty) -> _VatBand:
     )
 
 
-def _party_block(party: KSeFParty, tag: str) -> str:
-    """Render a Podmiot1 (seller) or Podmiot2 (buyer) XML block.
+def _address_lines(party: KSeFParty) -> tuple[str, str] | None:
+    """Return (AdresL1, AdresL2) from the whole postal address, or None if it is empty.
 
-    TAdres in the FA(2) XSD (verified via lxml against schemat_FA(2)_v1-0E.xsd)
-    contains only KodKraju, AdresL1, AdresL2, and GLN — the same restricted
-    shape as FA(3)'s TAdres. KodPocztowy/Miejscowosc/Wojewodztwo are not valid
-    FA(2) TAdres members either; use _adres_block for both formats.
+    TAdres has no elements for the city or the postcode, so they go into AdresL2.
     """
-    nip = party.nip or ""
-
-    id_block = f"<NIP>{_escape(nip)}</NIP>\n" if nip else ""
-    if party.eu_vat_country and party.eu_vat_id:
-        id_block += f"<KodUE>{_escape(party.eu_vat_country.upper())}</KodUE>\n"
-        id_block += f"<NrVatUE>{_escape(party.eu_vat_id)}</NrVatUE>\n"
-    id_block += f"<Nazwa>{_escape(party.name)}</Nazwa>\n"
-
-    addr_block = _adres_block(party)
-    if addr_block:
-        addr_block += "\n"
-
-    return (
-        f"<{tag}>\n"
-        f"  <DaneIdentyfikacyjne>\n"
-        f"    {id_block.strip()}\n"
-        f"  </DaneIdentyfikacyjne>\n"
-        f"  {addr_block.strip()}\n"
-        f"</{tag}>\n"
-    )
+    a = party.address
+    if a is None:
+        return None
+    street = ", ".join(p.strip() for p in (a.line_one, a.line_two or "") if p.strip())
+    place = " ".join(p.strip() for p in (a.postcode, a.city) if p.strip())
+    place = ", ".join(p for p in (place, (a.region or "").strip()) if p)
+    if not street:
+        street, place = place, ""
+    if not street:
+        return None
+    if max(len(street), len(place)) > 512:
+        raise DocumentGenerationError(f"{party.name}: an address line exceeds 512 characters.")
+    return street, place
 
 
-def _vat_fields(invoice: KSeFInvoice) -> str:
-    """Render the P_13_x / P_14_x totals in schema order, followed by P_15."""
+def _adres_block(party: KSeFParty) -> str:
+    """Build a TAdres block (KodKraju + AdresL1 + optional AdresL2 and GLN)."""
+    address_lines = _address_lines(party)
+    if address_lines is None or party.address is None:
+        return ""
+    street, place = address_lines
+    lines = [
+        "<Adres>",
+        f"  <KodKraju>{_escape(party.address.country_code.upper())}</KodKraju>",
+        f"  <AdresL1>{_escape(street)}</AdresL1>",
+    ]
+    if place:
+        lines.append(f"  <AdresL2>{_escape(place)}</AdresL2>")
+    if party.gln:
+        lines.append(f"  <GLN>{_escape(str(party.gln))}</GLN>")
+    lines.append("</Adres>")
+    return "\n".join(lines)
+
+
+def _identifier_lines(tax_id: TaxId | None) -> list[str]:
+    """Return the identifier choice of DaneIdentyfikacyjne; BrakID only without identifier."""
+    if tax_id is None:
+        return ["<BrakID>1</BrakID>"]
+    if tax_id.kind == "NIP":
+        return [f"<NIP>{_escape(tax_id.number)}</NIP>"]
+    if tax_id.kind == "EU":
+        return [
+            f"<KodUE>{_escape(tax_id.country)}</KodUE>",
+            f"<NrVatUE>{_escape(tax_id.number)}</NrVatUE>",
+        ]
+    return [
+        f"<KodKraju>{_escape(tax_id.country)}</KodKraju>",
+        f"<NrID>{_escape(tax_id.number)}</NrID>",
+    ]
+
+
+def _entity_block(tag: str, id_lines: list[str], name: str, tail: list[str]) -> str:
+    lines = [f"<{tag}>", "  <DaneIdentyfikacyjne>"]
+    lines += [f"    {il}" for il in id_lines]
+    lines.append(f"    <Nazwa>{_escape(name)}</Nazwa>")
+    lines.append("  </DaneIdentyfikacyjne>")
+    for block in tail:
+        lines += [f"  {line}" for line in block.splitlines()]
+    lines.append(f"</{tag}>")
+    return "\n".join(lines)
+
+
+def _seller_block(seller: KSeFParty) -> str:
+    """Build <Podmiot1>, which allows only a NIP and a name and needs an address."""
+    tax_id = party_tax_id(seller)
+    if tax_id is None or tax_id.kind != "NIP":
+        raise DocumentGenerationError("the seller needs a Polish NIP.")
+    eu = f"{seller.eu_vat_country or ''}{seller.eu_vat_id or ''}".upper()
+    if eu and eu not in (tax_id.number, f"PL{tax_id.number}", f"PLPL{tax_id.number}"):
+        raise DocumentGenerationError(
+            "the KSeF schema has no field for another VAT number of the seller; "
+            "remove eu_vat_country and eu_vat_id."
+        )
+    adres = _adres_block(seller)
+    if not adres:
+        raise DocumentGenerationError("the seller needs a postal address.")
+    return _entity_block("Podmiot1", _identifier_lines(tax_id), seller.name, [adres])
+
+
+def _buyer_block(buyer: KSeFParty, extra: list[str]) -> str:
+    """Build <Podmiot2>; `extra` are the FA(3) JST and GV flags."""
+    adres = _adres_block(buyer)
+    tail = ([adres] if adres else []) + extra
+    return _entity_block("Podmiot2", _identifier_lines(party_tax_id(buyer)), buyer.name, tail)
+
+
+def _totals_by_band(invoice: KSeFInvoice) -> dict[_VatBand, tuple[Decimal, Decimal]]:
     totals: dict[_VatBand, tuple[Decimal, Decimal]] = {}
     for tax in invoice.tax_lines:
         band = _vat_band(tax.category, tax.rate, invoice.buyer)
@@ -290,6 +359,77 @@ def _vat_fields(invoice: KSeFInvoice) -> str:
             )
         net, vat = totals.get(band, (Decimal("0"), Decimal("0")))
         totals[band] = (net + tax.taxable_amount, vat + tax.tax_amount)
+    return totals
+
+
+def _check_totals(invoice: KSeFInvoice) -> None:
+    """Refuse amounts that the XML cannot state, or that contradict each other.
+
+    One grosz of rounding difference is accepted per line (at least two).
+    """
+    cent = Decimal("0.01")
+    if invoice.prepaid_amount or invoice.rounding_amount:
+        raise DocumentGenerationError(
+            "prepaid_amount and rounding_amount are not supported: P_15 would not show them."
+        )
+    if abs(invoice.amount_due - invoice.tax_inclusive_amount) >= cent:
+        raise DocumentGenerationError(
+            f"amount_due {invoice.amount_due} differs from tax_inclusive_amount "
+            f"{invoice.tax_inclusive_amount}; partial payments are not supported."
+        )
+    if not invoice.tax_lines:
+        if invoice.line_items or invoice.tax_inclusive_amount:
+            raise DocumentGenerationError(
+                "tax_lines are required: P_13_x, P_14_x and P_15 are computed from them."
+            )
+        return
+
+    totals = _totals_by_band(invoice)
+    line_net: dict[_VatBand, list[Decimal]] = {}
+    for line in invoice.line_items:
+        band = _vat_band(line.tax_category, line.tax_rate, invoice.buyer)
+        line_net.setdefault(band, []).append(line.line_net_amount)
+    if invoice.line_items:
+        for band in {*totals, *line_net}:
+            amounts = line_net.get(band, [])
+            net = totals.get(band, (Decimal("0"), Decimal("0")))[0]
+            if abs(sum(amounts, Decimal("0")) - net) > cent * max(len(amounts), 2):
+                raise DocumentGenerationError(
+                    f"{band.net_field}: the lines total {sum(amounts, Decimal('0'))} but the "
+                    f"tax lines give {net}."
+                )
+    for tax in invoice.tax_lines:
+        band = _vat_band(tax.category, tax.rate, invoice.buyer)
+        expected = tax.taxable_amount * tax.rate / 100
+        if abs(tax.tax_amount - expected) > cent * max(len(line_net.get(band, [])), 2):
+            raise DocumentGenerationError(
+                f"tax amount {tax.tax_amount} does not match {tax.rate}% of {tax.taxable_amount}."
+            )
+    gross = sum((net + vat for net, vat in totals.values()), Decimal("0"))
+    if abs(gross - invoice.tax_inclusive_amount) > cent * max(len(invoice.tax_lines), 2):
+        raise DocumentGenerationError(
+            f"the tax lines total {gross} but tax_inclusive_amount is "
+            f"{invoice.tax_inclusive_amount}."
+        )
+
+
+def _vat_fields(invoice: KSeFInvoice) -> str:
+    """Render the P_13_x / P_14_x totals in schema order, followed by P_15.
+
+    P_14_xW is the tax in PLN of a foreign currency invoice. The invoice holds one
+    PLN tax total, so it can be placed only when a single rate is taxed.
+    """
+    totals = _totals_by_band(invoice)
+    pln_vat: Decimal | None = None
+    taxed = [band for band, (_, vat) in totals.items() if vat]
+    if invoice.currency_code.upper() != "PLN" and taxed:
+        pln_vat = invoice.tax_total_in_accounting_currency
+        if len(taxed) != 1 or pln_vat is None or invoice.vat_accounting_currency_code != "PLN":
+            raise DocumentGenerationError(
+                "a taxed invoice in a foreign currency needs the VAT in PLN: set "
+                "vat_accounting_currency_code='PLN' and tax_total_in_accounting_currency. "
+                "Only one taxed rate per invoice is supported."
+            )
 
     fields: list[str] = []
     for band in _VAT_BANDS:
@@ -299,9 +439,27 @@ def _vat_fields(invoice: KSeFInvoice) -> str:
         fields.append(f"<{band.net_field}>{_d(net)}</{band.net_field}>")
         if band.vat_field:
             fields.append(f"<{band.vat_field}>{_d(vat)}</{band.vat_field}>")
+            if pln_vat is not None and band in taxed:
+                fields.append(f"<{band.vat_field}W>{_d(pln_vat)}</{band.vat_field}W>")
     gross = sum((net + vat for net, vat in totals.values()), Decimal("0"))
     fields.append(f"<P_15>{_d(gross)}</P_15>")
     return "\n".join(fields)
+
+
+def _supply_dates(invoice: KSeFInvoice) -> str:
+    """Return P_6 or OkresFa, which the schema allows only one of, or an empty string."""
+    start, end = invoice.billing_period_start, invoice.billing_period_end
+    if bool(start) != bool(end):
+        raise DocumentGenerationError("give both billing_period_start and billing_period_end.")
+    if start and invoice.delivery_date:
+        raise DocumentGenerationError(
+            "give delivery_date or the billing period, not both: the schema allows one."
+        )
+    if start:
+        return f"<OkresFa><P_6_Od>{start}</P_6_Od><P_6_Do>{end}</P_6_Do></OkresFa>"
+    if invoice.delivery_date and invoice.delivery_date != invoice.invoice_date:
+        return f"<P_6>{invoice.delivery_date}</P_6>"
+    return ""
 
 
 def _fa2_platnosc_block(invoice: KSeFInvoice) -> str:
@@ -358,8 +516,18 @@ class FA2Generator(BaseDocumentGenerator[KSeFInvoice]):
         return _NS
 
     async def generate(self, invoice: KSeFInvoice) -> str:
+        code = invoice.invoice_type_code.upper()
+        if code not in _INVOICE_CODES:
+            raise DocumentGenerationError(
+                f"FA(2) generation supports ordinary invoices only, not type {code!r}. "
+                "For a credit note or a correction use generate_fa3_invoice with "
+                "rodzaj_faktury='KOR'."
+            )
+        if len(invoice.line_items) > _MAX_LINES:
+            raise DocumentGenerationError(f"the schema allows {_MAX_LINES} invoice lines.")
         try:
             _refuse_document_allowances(invoice)
+            _check_totals(invoice)
             now_utc = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             vat_fields = _vat_fields(invoice)
             platnosc = _fa2_platnosc_block(invoice)
@@ -374,13 +542,15 @@ class FA2Generator(BaseDocumentGenerator[KSeFInvoice]):
                 f"    <DataWytworzeniaFa>{now_utc}</DataWytworzeniaFa>",
                 f"    <SystemInfo>{_escape(_SYSTEM_INFO)}</SystemInfo>",
                 "  </Naglowek>",
-                f"  {_party_block(invoice.seller, 'Podmiot1').strip()}",
-                f"  {_party_block(invoice.buyer, 'Podmiot2').strip()}",
+                f"  {_seller_block(invoice.seller)}",
+                f"  {_buyer_block(invoice.buyer, [])}",
                 "  <Fa>",
                 f"    <KodWaluty>{_escape(invoice.currency_code)}</KodWaluty>",
                 f"    <P_1>{_escape(str(invoice.invoice_date))}</P_1>",
                 f"    <P_2>{_escape(invoice.invoice_number)}</P_2>",
             ]
+            if dates := _supply_dates(invoice):
+                parts.append(f"    {dates}")
             for vl in vat_fields.splitlines():
                 parts.append(f"    {vl}")
             for al in _adnotacje(invoice).splitlines():
@@ -412,89 +582,6 @@ class FA2Generator(BaseDocumentGenerator[KSeFInvoice]):
 # ---------------------------------------------------------------------------
 
 
-def _adres_block(party: KSeFParty) -> str:
-    """Build a TAdres block (KodKraju + AdresL1 + optional AdresL2).
-
-    TAdres in both FA(2) and FA(3) XSD contains only KodKraju, AdresL1, AdresL2,
-    and GLN.  EN16931Address.line_one is already a composed single-line address.
-    """
-    if not party.address:
-        return ""
-    a = party.address
-
-    lines = [
-        "<Adres>",
-        f"  <KodKraju>{_escape(a.country_code.upper())}</KodKraju>",
-        f"  <AdresL1>{_escape(a.line_one)}</AdresL1>",
-    ]
-    if a.region:
-        # AdresL2 is optional — use for region/province when present
-        lines.append(f"  <AdresL2>{_escape(a.region)}</AdresL2>")
-    if party.gln:
-        lines.append(f"  <GLN>{_escape(str(party.gln))}</GLN>")
-    lines.append("</Adres>")
-    return "\n".join(lines)
-
-
-def _fa3_seller_block(seller: KSeFParty) -> str:
-    """Build <Podmiot1> for FA(3)."""
-    nip = seller.nip or ""
-
-    id_lines = []
-    if nip:
-        id_lines.append(f"<NIP>{_escape(nip)}</NIP>")
-    if seller.eu_vat_country and seller.eu_vat_id:
-        id_lines.append(f"<KodUE>{_escape(seller.eu_vat_country.upper())}</KodUE>")
-        id_lines.append(f"<NrVatUE>{_escape(seller.eu_vat_id)}</NrVatUE>")
-    id_lines.append(f"<Nazwa>{_escape(seller.name)}</Nazwa>")
-
-    adres = _adres_block(seller)
-
-    lines = ["<Podmiot1>", "  <DaneIdentyfikacyjne>"]
-    for il in id_lines:
-        lines.append(f"    {il}")
-    lines.append("  </DaneIdentyfikacyjne>")
-    if adres:
-        for al in adres.splitlines():
-            lines.append(f"  {al}")
-    lines.append("</Podmiot1>")
-    return "\n".join(lines)
-
-
-def _fa3_buyer_block(buyer: KSeFParty) -> str:
-    """Build <Podmiot2> for FA(3), including mandatory JST and GV flags.
-
-    JST=2 means the invoice does not concern a subordinate local-government unit.
-    GV=2  means the invoice does not concern a VAT-group member.
-    Both default to 2 (not applicable) for standard B2B invoices.
-    """
-    nip = buyer.nip or ""
-
-    id_lines: list[str] = []
-    if nip:
-        id_lines.append(f"<NIP>{_escape(nip)}</NIP>")
-    elif buyer.eu_vat_country and buyer.eu_vat_id:
-        id_lines.append(f"<KodUE>{_escape(buyer.eu_vat_country.upper())}</KodUE>")
-        id_lines.append(f"<NrVatUE>{_escape(buyer.eu_vat_id)}</NrVatUE>")
-    else:
-        id_lines.append("<BrakID>1</BrakID>")
-    id_lines.append(f"<Nazwa>{_escape(buyer.name)}</Nazwa>")
-
-    adres = _adres_block(buyer)
-
-    lines = ["<Podmiot2>", "  <DaneIdentyfikacyjne>"]
-    for il in id_lines:
-        lines.append(f"    {il}")
-    lines.append("  </DaneIdentyfikacyjne>")
-    if adres:
-        for al in adres.splitlines():
-            lines.append(f"  {al}")
-    lines.append("  <JST>2</JST>")
-    lines.append("  <GV>2</GV>")
-    lines.append("</Podmiot2>")
-    return "\n".join(lines)
-
-
 def _zwolnienie(invoice: KSeFInvoice, categories: set[str]) -> str:
     """Return the content of <Zwolnienie>: the legal basis of an exemption, or P_19N."""
     if "E" not in categories:
@@ -516,29 +603,44 @@ def _zwolnienie(invoice: KSeFInvoice, categories: set[str]) -> str:
 def _adnotacje(invoice: KSeFInvoice) -> str:
     """Return the mandatory <Adnotacje> block.
 
+    P_16 (cash accounting), P_17 (self-billing, also type 389), P_18A (split
+    payment) and P_23 (simplified triangular supply) follow the invoice fields.
     P_18 is 1 when the buyer accounts for the VAT (category AE), and <Zwolnienie>
-    names the legal basis of exempt sales (category E). The other annotations
-    default to 'not applicable':
-      P_16, P_17, P_18A, P_23 → 2 (not applicable for this invoice)
+    names the legal basis of exempt sales (category E). Fixed to "no":
       NoweSrodkiTransp.       → P_22N=1 (no new means of transport)
       PMarzy                  → P_PMarzyN=1 (no margin scheme)
     """
     categories = {tax.category.upper() for tax in invoice.tax_lines}
     categories |= {line.tax_category.upper() for line in invoice.line_items}
     p_18 = "1" if "AE" in categories else "2"
+    taxed = any(tax.tax_amount for tax in invoice.tax_lines)
+    above = invoice.currency_code.upper() != "PLN" or (
+        abs(invoice.tax_inclusive_amount) > _SPLIT_PAYMENT_THRESHOLD
+    )
+    if invoice.split_payment is None and taxed and above:
+        raise DocumentGenerationError(
+            "set split_payment to true or false: above PLN 15,000 the split payment "
+            "annotation (P_18A) is mandatory for the goods and services of annex 15, "
+            "which this package cannot determine."
+        )
+    self_billing = invoice.self_billing or invoice.invoice_type_code == "389"
+
+    def flag(value: bool | None) -> str:
+        return "1" if value else "2"
+
     return (
         "<Adnotacje>\n"
-        "  <P_16>2</P_16>\n"
-        "  <P_17>2</P_17>\n"
+        f"  <P_16>{flag(invoice.cash_accounting)}</P_16>\n"
+        f"  <P_17>{flag(self_billing)}</P_17>\n"
         f"  <P_18>{p_18}</P_18>\n"
-        "  <P_18A>2</P_18A>\n"
+        f"  <P_18A>{flag(invoice.split_payment)}</P_18A>\n"
         "  <Zwolnienie>\n"
         f"{_zwolnienie(invoice, categories)}"
         "  </Zwolnienie>\n"
         "  <NoweSrodkiTransportu>\n"
         "    <P_22N>1</P_22N>\n"
         "  </NoweSrodkiTransportu>\n"
-        "  <P_23>2</P_23>\n"
+        f"  <P_23>{flag(invoice.triangular_simplified)}</P_23>\n"
         "  <PMarzy>\n"
         "    <P_PMarzyN>1</P_PMarzyN>\n"
         "  </PMarzy>\n"
@@ -584,28 +686,37 @@ def _fa3_podmiot3_block(entries: list[KSeFPodmiot3]) -> str:
     """Build one <Podmiot3> block per additional party entry."""
     parts: list[str] = []
     for p3 in entries:
-        lines = ["<Podmiot3>", "  <DaneIdentyfikacyjne>"]
         if p3.nip:
-            lines.append(f"    <NIP>{_escape(p3.nip)}</NIP>")
-        lines.append(f"    <Nazwa>{_escape(p3.name)}</Nazwa>")
-        lines.append("  </DaneIdentyfikacyjne>")
-        lines.append(f"  <Rola>{_escape(p3.role_code)}</Rola>")
-        if p3.role_description:
-            lines.append(f"  <OpisRoli>{_escape(p3.role_description)}</OpisRoli>")
-        lines.append("</Podmiot3>")
-        parts.append("\n".join(lines))
+            id_lines = _identifier_lines(TaxId("NIP", "PL", p3.nip))
+        elif p3.id_wew:
+            id_lines = [f"<IDWew>{_escape(p3.id_wew)}</IDWew>"]
+        elif p3.eu_vat_id and p3.eu_vat_country:
+            id_lines = _identifier_lines(TaxId("EU", p3.eu_vat_country.upper(), p3.eu_vat_id))
+        elif p3.other_id:
+            id_lines = [f"<NrID>{_escape(p3.other_id)}</NrID>"]
+            if p3.other_country:
+                id_lines.insert(0, f"<KodKraju>{_escape(p3.other_country.upper())}</KodKraju>")
+        else:
+            id_lines = _identifier_lines(None)
+        if p3.role_code:
+            role = f"<Rola>{_escape(p3.role_code)}</Rola>"
+        else:
+            description = _escape(p3.role_description or "")
+            role = f"<RolaInna>1</RolaInna>\n<OpisRoli>{description}</OpisRoli>"
+        parts.append(_entity_block("Podmiot3", id_lines, p3.name, [role]))
     return "\n".join(parts)
 
 
 def _fa3_podmiot_upowazniony_block(pu: KSeFPodmiotUpowazniony) -> str:
     """Build the <PodmiotUpowazniony> block."""
-    return (
-        "<PodmiotUpowazniony>\n"
-        "  <DaneIdentyfikacyjne>\n"
-        f"    <NIP>{_escape(pu.nip)}</NIP>\n"
-        f"    <Nazwa>{_escape(pu.name)}</Nazwa>\n"
-        "  </DaneIdentyfikacyjne>\n"
-        "</PodmiotUpowazniony>"
+    adres = _adres_block(KSeFParty(name=pu.name, address=pu.address))
+    if not adres:
+        raise DocumentGenerationError("the authorised party needs a postal address.")
+    return _entity_block(
+        "PodmiotUpowazniony",
+        _identifier_lines(TaxId("NIP", "PL", pu.nip)),
+        pu.name,
+        [adres, f"<RolaPU>{pu.role_code}</RolaPU>"],
     )
 
 
@@ -704,6 +815,44 @@ def _fa3_platnosc_block(
     return "\n".join(parts)
 
 
+def _check_invoice_type(invoice: KSeFInvoice, rodzaj: str, opts: KSeFFA3Options) -> None:
+    """Refuse a type (BT-3) or options that would be written as something else."""
+    code = invoice.invoice_type_code.upper()
+    if rodzaj not in ("VAT", "UPR", "KOR"):
+        raise DocumentGenerationError(
+            f"rodzaj_faktury={rodzaj} is not supported: advance and settlement invoices "
+            "need order and advance data that this package does not write yet."
+        )
+    if rodzaj == "KOR" and not opts.correction:
+        raise DocumentGenerationError(
+            "rodzaj_faktury=KOR requires a correction reference "
+            "(opts.correction must be set with the original invoice's numer_ksef)."
+        )
+    if opts.correction and rodzaj != "KOR":
+        raise DocumentGenerationError("a correction reference needs rodzaj_faktury='KOR'.")
+    if code in _CORRECTION_CODES:
+        if rodzaj != "KOR" or opts.correction is None:
+            raise DocumentGenerationError(
+                f"invoice type {code} is a correction: set rodzaj_faktury='KOR' and "
+                "the correction reference, and give the differences as amounts."
+            )
+        if code in _CREDIT_NOTE_CODES and invoice.tax_inclusive_amount > 0:
+            raise DocumentGenerationError(
+                "a KSeF correction states the difference: give the amounts of a credit "
+                "note as negative values."
+            )
+        reference = invoice.preceding_invoice_reference
+        if reference and reference != opts.correction.nr_fa_korygowanej:
+            raise DocumentGenerationError(
+                "preceding_invoice_reference differs from correction.nr_fa_korygowanej."
+            )
+    elif code not in _INVOICE_CODES:
+        raise DocumentGenerationError(f"invoice type {code!r} is not supported.")
+    for wanted, role, flag in ((opts.buyer_jst, "8", "JST"), (opts.buyer_vat_group, "10", "GV")):
+        if wanted and not any(p.role_code == role for p in opts.podmiot3_entries or []):
+            raise DocumentGenerationError(f"{flag}=1 needs a Podmiot3 entry with role_code={role}.")
+
+
 # ---------------------------------------------------------------------------
 # FA(3) generator
 # ---------------------------------------------------------------------------
@@ -749,22 +898,16 @@ class FA3Generator(BaseDocumentGenerator[KSeFInvoice]):
         """
         opts = options or KSeFFA3Options()
 
-        # PL-4.1: 50,000-line limit for collective correction invoices.
-        if len(invoice.line_items) > 50_000:
+        if len(invoice.line_items) > _MAX_LINES:
             raise DocumentGenerationError(
-                f"Invoice has {len(invoice.line_items)} lines; KSeF imposes a 50,000-line limit."
+                f"Invoice has {len(invoice.line_items)} lines; the schema allows {_MAX_LINES}."
             )
-
-        # PL-4.1: Correction invoices require a KSeF reference.
         rodzaj = opts.rodzaj_faktury.upper()
-        if rodzaj in ("KOR", "KOR_ZAL", "KOR_ROZ") and not opts.correction:
-            raise DocumentGenerationError(
-                f"rodzaj_faktury={rodzaj} requires a correction reference "
-                "(opts.correction must be set with the original invoice's numer_ksef)."
-            )
+        _check_invoice_type(invoice, rodzaj, opts)
 
         try:
             _refuse_document_allowances(invoice)
+            _check_totals(invoice)
             now_utc = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             vat_fields = _vat_fields(invoice)
             platnosc = _fa3_platnosc_block(
@@ -773,6 +916,10 @@ class FA3Generator(BaseDocumentGenerator[KSeFInvoice]):
                 link_do_platnosci=opts.link_do_platnosci,
             )
 
+            flags = [
+                f"<JST>{1 if opts.buyer_jst else 2}</JST>",
+                f"<GV>{1 if opts.buyer_vat_group else 2}</GV>",
+            ]
             parts: list[str] = [
                 '<?xml version="1.0" encoding="UTF-8"?>',
                 f'<Faktura xmlns="{_NS3}">',
@@ -784,9 +931,9 @@ class FA3Generator(BaseDocumentGenerator[KSeFInvoice]):
                 f"    <SystemInfo>{_escape(_SYSTEM_INFO)}</SystemInfo>",
                 "  </Naglowek>",
                 # --- Podmiot1 (seller) ---
-                f"  {_fa3_seller_block(invoice.seller).replace(chr(10), chr(10) + '  ').strip()}",
+                f"  {_seller_block(invoice.seller).replace(chr(10), chr(10) + '  ')}",
                 # --- Podmiot2 (buyer) ---
-                f"  {_fa3_buyer_block(invoice.buyer).replace(chr(10), chr(10) + '  ').strip()}",
+                f"  {_buyer_block(invoice.buyer, flags).replace(chr(10), chr(10) + '  ')}",
             ]
 
             # PL-2.4: Additional parties (Podmiot3, PodmiotUpowazniony)
@@ -804,6 +951,8 @@ class FA3Generator(BaseDocumentGenerator[KSeFInvoice]):
                 f"    <P_1>{_escape(str(invoice.invoice_date))}</P_1>",
                 f"    <P_2>{_escape(invoice.invoice_number)}</P_2>",
             ]
+            if dates := _supply_dates(invoice):
+                parts.append(f"    {dates}")
 
             # VAT totals of the categories in use, then the mandatory total gross
             for vl in vat_fields.splitlines():

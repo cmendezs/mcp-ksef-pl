@@ -15,7 +15,7 @@ operator-verified source before pinning can be enforced. To capture the current
 pin for an environment:
 
     1. Fetch a known-good cert (out-of-band verified) via:
-       GET https://api.ksef-test.mf.gov.pl/v2/security/public-key-certificates
+       GET https://api-test.ksef.mf.gov.pl/v2/security/public-key-certificates
        (or the production base URL), filtered to usage == "SymmetricKeyEncryption".
     2. Decode the Base64 DER certificate and compute its SPKI SHA-256 fingerprint:
        openssl x509 -inform DER -in cert.der -pubkey -noout \\
